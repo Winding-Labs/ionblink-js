@@ -87,7 +87,7 @@ Route changes are page views on their own. Add the `/ib` route with `ionblinkRou
 |---|---|
 | `init(key, options?)` | Starts the SDK. Once per page. |
 | `event(name, props?)` | An app event: a name of 1-64 characters (not starting with `$`) and JSON props. |
-| `set(person)` / `identify(id, traits?)` | Who the person is. Use your user id, never an email, as `id`. Raises masking to `controls`. |
+| `set(person)` / `identify(id, traits?)` | Who the person is. Use your user id, never an email, as `id`. |
 | `page(path?, props?)` | A page view by hand: only for virtual pages or with `pages: false`. |
 | `reset()` | On sign-out: new anonymous id and session, the person forgotten. |
 | `consent(choice)` | From your banner: `'off' \| 'basic' \| 'full' \| 'replay'` or `{ analytics, replay }`. |
@@ -157,9 +157,10 @@ can carry out the withdrawal. The choice is kept for 6 months.
 - What people type in a `contenteditable` editor (or a `designMode` document) is masked at every level, like an input.
 - Emails, card numbers, phone numbers, IBANs, SSNs, JWTs, API keys and long tokens are scrubbed from all text,
   attributes and URLs before they leave the browser.
-- Levels: `inputs` (default when signed out: input values hidden), `controls` (default after `identify()`: all text
-  hidden except buttons, links and labels), `text` (all text and images hidden). Remote config can only make it
-  stricter.
+- Levels: `inputs` (the default, signed in or out: input values hidden, page text readable, as PostHog does),
+  `controls` (all text hidden except buttons, links and labels), `text` (all text and images hidden). The stricter
+  levels apply only when the page's `mask` option or the site's masking setting asks for them; the site's setting
+  (remote config) can only make it stricter.
 - Markup: `data-ib-mask` (or class `ib-mask`) masks an element's text and attributes, its open shadow root
   included; `data-ib-unmask` keeps a control's label at `controls`; `data-ib-block` (or `ib-block`) replaces an
   element with a placeholder in replay and stops autocapture inside it; `data-ib-no-capture` stops autocapture only;

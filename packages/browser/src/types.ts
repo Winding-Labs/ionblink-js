@@ -24,8 +24,8 @@ export interface InitOptions {
   mode?: CaptureMode
   /** Treat every region as opt-in: `basic` until consent() grants more. Default: decided by region. */
   requireConsent?: boolean
-  /** A fixed masking level. Default: 'inputs' signed out, 'controls' after identify(). Remote config can only
-   *  make it stricter. */
+  /** A fixed masking level. Default 'inputs' (input values hidden, page text readable), signed in or out. The
+   *  site's masking setting (remote config) can only make it stricter. */
   mask?: MaskLevel
   /** 'local' (default): one localStorage key, no cookie. 'cookie': also one first-party cookie of about 80 bytes
    *  (anonymous id, session id, last activity; never the person), so subdomains share the visitor. 'memory': nothing

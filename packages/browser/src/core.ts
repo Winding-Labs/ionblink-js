@@ -115,8 +115,8 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
   const rstate = (): { on: boolean; off_reason?: ReplayOffReason } => (replay.on ? { on: true } : { on: false, off_reason: replay.off })
   const collect = (): boolean => full() || (mode === 'basic' && !choice)
   const level = (): MaskLevel => {
-    const base = explicitMask || (session && session.peek().p ? 'controls' : 'inputs')
-    return stricter(base, cfg ? cfg.replay.mask : undefined)
+    // inputs unless the page or the site's settings ask for more; signing in doesn't change it (as PostHog does)
+    return stricter(explicitMask || 'inputs', cfg ? cfg.replay.mask : undefined)
   }
   const autoOn = (k: 'clicks' | 'forms' | 'errors' | 'vitals' | 'signals'): boolean => {
     if (killed === 'all' || (killed === 'auto' && k !== 'signals')) return false

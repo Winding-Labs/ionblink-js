@@ -1,5 +1,12 @@
 # Changelog: ionblink-js
 
+## Unreleased
+
+- Masking stays at `inputs` after `identify()` or `set()`: input values are hidden and page text stays readable, signed
+  in or out, as PostHog does by default. Before, signing in raised it to `controls`, starring every word except
+  buttons, links and labels. `controls` and `text` now apply only when the page passes `mask` or the site's masking
+  setting (remote config) asks for them. Sign-ins no longer restart the recorder for the level change.
+
 ## 0.1.7 - 2026-12-02
 
 - A sign-in as another person mid-page (`identify()` or `set()` with a different id) starts a new session, and now
