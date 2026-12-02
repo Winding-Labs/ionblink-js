@@ -827,7 +827,6 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
       if (later('set', [person])) return
       if (!person || typeof person !== 'object') return
       const traits = (cleanProps(person, false) || {}) as Person
-      const before = level()
       let renewed = false
       if (session && typeof traits.id === 'string' && traits.id) {
         const cur = session.peek().p
@@ -842,7 +841,7 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
       }
       capture('$set', traits)
       // a new session needs its own full snapshot, as reset() and rotation give it: rrweb's went to the ended session
-      if (level() !== before || (renewed && replay.on)) restartReplay()
+      if (renewed && replay.on) restartReplay()
     }) as IonBlink['set'],
     identify: (id, traits) => ib.set({ ...(traits || {}), id } as Person),
     page: guard('page', (path?: string, props?: Props) => {
@@ -858,12 +857,11 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
     reset: guard('reset', () => {
       if (later('reset', [])) return
       if (!session) return
-      const before = level()
       cutEvents()
       cutReplay()
       session.reset()
       ctxDirty = true
-      if (level() !== before || replay.on) restartReplay()
+      if (replay.on) restartReplay()
     }) as IonBlink['reset'],
     consent: guard('consent', (c: ConsentChoice) => {
       const m = choiceToMode(c)

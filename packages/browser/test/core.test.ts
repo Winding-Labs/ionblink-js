@@ -347,6 +347,25 @@ describe('full mode', () => {
     expect(last.person).toBe('user_42')
   })
 
+  test('the site setting and the page option still raise masking, before and after identify', async () => {
+    config = { region_requires_consent: false, replay: { sample: 0, mask: 'controls' }, kill: false }
+    const site = make({}, 'full')
+    await tick(20)
+    expect(site.state().mask).toBe('controls')
+    site.identify('user_1')
+    expect(site.state().mask).toBe('controls')
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    const page = make({ mask: 'text' }, 'full')
+    await tick(20)
+    page.identify('user_2')
+    expect(page.state().mask).toBe('text')
+    // remote config can't lower what the page asked for
+    config = { region_requires_consent: false, replay: { sample: 0, mask: 'inputs' }, kill: false }
+    const both = make({ mask: 'controls' }, 'full')
+    await tick(20)
+    expect(both.state().mask).toBe('controls')
+  })
+
   test('the server flush_s hint is obeyed', async () => {
     config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
     answer = { flush_s: 1 }

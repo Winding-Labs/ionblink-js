@@ -6,6 +6,10 @@
   in or out, as PostHog does by default. Before, signing in raised it to `controls`, starring every word except
   buttons, links and labels. `controls` and `text` now apply only when the page passes `mask` or the site's masking
   setting (remote config) asks for them. Sign-ins no longer restart the recorder for the level change.
+- The same level decides autocapture's text, so after sign-in the text and labels of clicked elements that aren't
+  buttons, links or labels (`$click`, `$rage_click`, `$dead_click`, `$field` labels) are sent readable, scrubbed of
+  emails, numbers and tokens as before, instead of being dropped. Pages that show other people's data there can mark
+  it `data-ib-mask` or pass `mask: 'controls'`.
 
 ## 0.1.7 - 2026-12-02
 
