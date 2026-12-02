@@ -1,8 +1,8 @@
 // The core: capture modes, identity, page views and SPA routing, listeners, batching, the basic lane and remote
 // config. One instance per page. Every public method and listener runs inside guard().
 // Budget: scripts/size.ts. What a visitor who leaves in the first second still needs (identity, consent, the page
-// view, the context, the basic beacon) is here; signals, autocapture, vitals and the replay controller (which never
-// starts replay before the load event anyway) live in the extras chunk.
+// view, the context, the basic beacon) is here; signals, autocapture, vitals and the replay controller (which starts
+// replay after the load event, or 3 s into the page, anyway) live in the extras chunk.
 
 import type {
   BasicBeacon, CaptureMode, Event as IbEvent, MaskLevel, Props, RemoteConfig, ReplayChunk, ReplayOffReason, RrwebEvent,
