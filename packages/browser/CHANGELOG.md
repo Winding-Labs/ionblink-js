@@ -1,6 +1,6 @@
 # Changelog: ionblink-js
 
-## Unreleased
+## 0.1.7 - 2026-12-02
 
 - A sign-in as another person mid-page (`identify()` or `set()` with a different id) starts a new session, and now
   starts the recorder again so that session opens with its own full snapshot, as `reset()` and an idle rotation
@@ -17,7 +17,7 @@
 - The scrubber stars OpenAI (`sk-proj-`), Anthropic (`sk-ant-`) and GitHub user (`ghu_`) keys too, in every event and
   replay. Extras chunk 8,187 -> 8,207 bytes brotli (budget 8 -> 8.02 KB).
 
-## 0.1.6 - Unreleased
+## 0.1.6 - 2026-12-02
 
 The first version published by CI (npm trusted publishing), with npm provenance; npm and the CDN serve the same bytes
 again. No change to what the SDK sends.
