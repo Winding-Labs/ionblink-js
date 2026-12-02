@@ -1,6 +1,6 @@
 # Changelog: ionblink-js
 
-## Unreleased
+## 0.1.10 - 2026-12-02
 
 - Replay: an inline `<style>` whose rules Chrome and Safari can't write back is recorded from its own text. When a
   shorthand holding `var()` is followed by one of its longhands (`font: 800 1em var(--display); font-stretch: 112%`),
@@ -12,7 +12,8 @@
 - Replay: a chunk holding a click, tap or typing goes within 2 s, as PostHog's recorder sends every 2 s, instead of
   at the lane's 10 s. A tab that ends without a hide or pagehide (a killed app, a scripted or crashed browser) kept
   the page but lost its last click (7 of 148 replays with clicks on 2026-12-02). Replay chunk 23,795 -> 24,086 bytes
-  brotli (budget 23.25 -> 23.55 KB).
+  brotli (budget 23.25 -> 23.6 KB). It yields to ingest's `flush_s`: when ingest asks for fewer sends, a click waits
+  for the raised interval too.
 
 ## 0.1.9 - 2026-12-02
 
