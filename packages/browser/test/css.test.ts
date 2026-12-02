@@ -27,6 +27,14 @@ describe('absolutize', () => {
   })
 })
 
+describe('absolutize: quoted URLs holding a parenthesis', () => {
+  test('url("img/a(1).png") and url(\'b (2).woff2\') are made absolute whole', () => {
+    expect(absolutize(`a{background:url("img/a(1).png")}b{src:url('f/b (2).woff2')}`, 'https://x.example/p/')).toBe(
+      `a{background:url("https://x.example/p/img/a(1).png")}b{src:url('https://x.example/p/f/b%20(2).woff2')}`,
+    )
+  })
+})
+
 describe('styleText', () => {
   const src = '.a{font:800 1em var(--d);font-stretch:112%;background:url(bg.png)} @media (min-width:1px){.b{color:red}}'
 
@@ -41,6 +49,12 @@ describe('styleText', () => {
 
   test('an empty custom property is not a loss', () => {
     expect(styleText(style(src), '.a { --gap: ; color: red; }')).toBeNull()
+  })
+
+  test("a rule a script changed in place (style.setProperty) keeps rrweb's CSSOM text", () => {
+    const s = style(src)
+    ;(s.sheet!.cssRules[0] as CSSStyleRule).style.setProperty('color', 'green')
+    expect(styleText(s, '.a { font-style: ; }')).toBeNull()
   })
 
   test("rules a script inserted keep rrweb's CSSOM text (at any depth)", () => {

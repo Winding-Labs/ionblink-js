@@ -5,7 +5,7 @@
 // it loads the inspector chunk (inspect.ts), whose plugin events join the same chunks, and stops it with the recorder.
 
 import { record } from '@rrweb/record'
-import type { ReplayOffReason, RrwebEvent } from './protocol'
+import { LIMITS, type ReplayOffReason, type RrwebEvent } from './protocol'
 import type { InspectHandle, InspectStart, ReplayApi, ReplayHandle } from './types'
 import { maskAttrsFn, publicPaths, replayOptions, validSelectors } from './mask'
 import { maskUrl, scrub, seg } from './scrub'
@@ -108,7 +108,11 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
     bytes += est
     total += est
     if (bytes >= CHUNK) flush()
-    else arm(ev.type === 3 && d && ACTS.indexOf((d as { source?: number }).source as number) >= 0 ? SOON : api.every())
+    else {
+      // a click, tap or typing goes soon, unless ingest asked the SDK to send less (flush_s raised the interval)
+      const every = api.every()
+      arm(ev.type === 3 && d && ACTS.indexOf((d as { source?: number }).source as number) >= 0 && every <= LIMITS.replayFlushMs ? SOON : every)
+    }
   }
 
   /** Flush within `ms`, or sooner when already due sooner. */
