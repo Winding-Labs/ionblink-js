@@ -334,7 +334,8 @@ against the four values (never index an object with it), bound every string and 
   other values become `*`, and path segments carrying an email or a long id become `:redacted`.
 - Replay attributes: inline handlers dropped, links masked like page URLs, `src`/`srcset` and `data-*` scrubbed,
   `title`/`alt`/`aria-label`/`placeholder` masked like text. `blob:` and `data:` images and file inputs are blocked.
-- Masking levels: `inputs` (signed out), `controls` (after `identify()`: all text except control labels), `text`.
+- Masking levels: `inputs` (the default, signed in or out), `controls` (all text except control labels), `text` (all
+  text and images). `controls` and `text` only when the page's `mask` option or the site's setting asks for them.
 
 ## First-party proxy
 

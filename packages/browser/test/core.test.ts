@@ -334,17 +334,36 @@ describe('full mode', () => {
     expect(JSON.stringify(posts)).not.toContain('SECRET')
   })
 
-  test('identify switches the masking level and tags batches with the person', async () => {
+  test('identify keeps the masking level and tags batches with the person', async () => {
     config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
     const ib = make({}, 'full')
     await tick(20)
     expect(ib.state().mask).toBe('inputs')
     ib.identify('user_42', { plan: 'pro' })
-    expect(ib.state().mask).toBe('controls')
+    expect(ib.state().mask).toBe('inputs') // starring text is the site's or the page's choice, never automatic
     ib.event('x')
     await ib.flush()
     const last = posts[posts.length - 1]!.body as WebBatch
     expect(last.person).toBe('user_42')
+  })
+
+  test('the site setting and the page option still raise masking, before and after identify', async () => {
+    config = { region_requires_consent: false, replay: { sample: 0, mask: 'controls' }, kill: false }
+    const site = make({}, 'full')
+    await tick(20)
+    expect(site.state().mask).toBe('controls')
+    site.identify('user_1')
+    expect(site.state().mask).toBe('controls')
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    const page = make({ mask: 'text' }, 'full')
+    await tick(20)
+    page.identify('user_2')
+    expect(page.state().mask).toBe('text')
+    // remote config can't lower what the page asked for
+    config = { region_requires_consent: false, replay: { sample: 0, mask: 'inputs' }, kill: false }
+    const both = make({ mask: 'controls' }, 'full')
+    await tick(20)
+    expect(both.state().mask).toBe('controls')
   })
 
   test('the server flush_s hint is obeyed', async () => {
@@ -624,14 +643,14 @@ describe('replay controller (in the extras chunk)', () => {
     const { r, load } = recorder()
     const ib = make({}, undefined, load)
     await tick(40)
-    ib.identify('user_a') // the first person keeps the session; the mask moves to controls, which restarts it
+    ib.identify('user_a') // the first person keeps the session and the recorder
     await tick(40)
     const first = ib.ids()!.session
-    expect([r.stops, r.loads]).toEqual([1, 2])
-    ib.identify('user_b') // same level, new session
+    expect([r.stops, r.loads]).toEqual([0, 1])
+    ib.identify('user_b') // new session
     await tick(40)
     expect(ib.ids()!.session).not.toBe(first)
-    expect([r.stops, r.loads]).toEqual([2, 3])
+    expect([r.stops, r.loads]).toEqual([1, 2])
     expect(ib.state().replay.on).toBe(true)
   })
 })

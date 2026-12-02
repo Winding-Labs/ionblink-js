@@ -115,8 +115,8 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
   const rstate = (): { on: boolean; off_reason?: ReplayOffReason } => (replay.on ? { on: true } : { on: false, off_reason: replay.off })
   const collect = (): boolean => full() || (mode === 'basic' && !choice)
   const level = (): MaskLevel => {
-    const base = explicitMask || (session && session.peek().p ? 'controls' : 'inputs')
-    return stricter(base, cfg ? cfg.replay.mask : undefined)
+    // inputs unless the page or the site's settings ask for more; signing in doesn't change it (as PostHog does)
+    return stricter(explicitMask || 'inputs', cfg ? cfg.replay.mask : undefined)
   }
   const autoOn = (k: 'clicks' | 'forms' | 'errors' | 'vitals' | 'signals'): boolean => {
     if (killed === 'all' || (killed === 'auto' && k !== 'signals')) return false
@@ -827,7 +827,6 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
       if (later('set', [person])) return
       if (!person || typeof person !== 'object') return
       const traits = (cleanProps(person, false) || {}) as Person
-      const before = level()
       let renewed = false
       if (session && typeof traits.id === 'string' && traits.id) {
         const cur = session.peek().p
@@ -842,7 +841,7 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
       }
       capture('$set', traits)
       // a new session needs its own full snapshot, as reset() and rotation give it: rrweb's went to the ended session
-      if (level() !== before || (renewed && replay.on)) restartReplay()
+      if (renewed && replay.on) restartReplay()
     }) as IonBlink['set'],
     identify: (id, traits) => ib.set({ ...(traits || {}), id } as Person),
     page: guard('page', (path?: string, props?: Props) => {
@@ -858,12 +857,11 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
     reset: guard('reset', () => {
       if (later('reset', [])) return
       if (!session) return
-      const before = level()
       cutEvents()
       cutReplay()
       session.reset()
       ctxDirty = true
-      if (level() !== before || replay.on) restartReplay()
+      if (replay.on) restartReplay()
     }) as IonBlink['reset'],
     consent: guard('consent', (c: ConsentChoice) => {
       const m = choiceToMode(c)

@@ -68,8 +68,8 @@ export const LIMITS = {
 export type CaptureMode = 'off' | 'basic' | 'full' | 'replay'
 
 /** Masking levels, one vocabulary on every platform. `inputs`: input values, never-captured
- *  fields and PII patterns are hidden (default on public pages). `controls`: also all text except the labels of
- *  interactive controls (default when signed in and in apps). `text`: all text and all images. Password, card,
+ *  fields and PII patterns are hidden (the web default, signed in or out). `controls`: also all text except the labels
+ *  of interactive controls. `text`: all text and all images (the phone default). Password, card,
  *  one-time-code, email and phone fields are never captured at any level, not even their length. */
 export type MaskLevel = 'inputs' | 'controls' | 'text'
 

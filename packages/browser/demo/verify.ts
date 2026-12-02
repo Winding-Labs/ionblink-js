@@ -136,7 +136,7 @@ async function scenarioA(b: Browser): Promise<void> {
   const rtypes = replay.flatMap((r) => (r.body.replay as { type: number }[]).map((e) => e.type))
   check('A: replay lane has meta, full snapshot and incremental events', rtypes.includes(4) && rtypes.includes(2) && rtypes.includes(3), [...new Set(rtypes)])
   check('A: replay query carries s/w/q/b', replay.every((r) => r.query.s && r.query.w && r.query.q !== undefined && r.query.b))
-  check('A: identify raised masking to controls', (state as { mask: string }).mask === 'controls', state)
+  check('A: identify kept masking at inputs', (state as { mask: string }).mask === 'inputs', state)
   const perf = batches.map((r) => r.body.perf as { main_ms: { max_task: number; over_50: number; over_4: number; total: number } } | undefined).filter(Boolean)
   const lastPerf = perf[perf.length - 1]
   check('A: no SDK task over 50 ms', !!lastPerf && lastPerf.main_ms.over_50 === 0, lastPerf)
