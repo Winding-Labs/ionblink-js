@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Places a page keeps secrets that rrweb's own masking doesn't cover. None of the planted values may reach any
+         lane (demo/verify.ts, scenario E). -->
+    <meta name="_csrf" content="CSRFMETA77token" />
+    <title>IonBlink privacy edge cases</title>
+    <script src="{{API}}/sdk/v1.js" data-key="ib_pk_demo_privacy" async></script>
+  </head>
+  <body>
+    <h1>Privacy edge cases</h1>
+    <form id="f" action="/save" onsubmit="event.preventDefault()">
+      <input type="hidden" name="authenticity_token" value="HIDDENTOKEN42xyz" />
+      <div id="editor" contenteditable="true" style="border: 1px solid #ccc; min-height: 3em"><p>Draft:</p></div>
+      <button id="save" type="submit">Save</button>
+    </form>
+    <div id="masked-host" data-ib-mask data-patient="PATIENTNAME Doe"></div>
+    <iframe id="embed" width="200" height="80" title="embed"></iframe>
+    <script>
+      document.getElementById('masked-host').attachShadow({ mode: 'open' }).innerHTML =
+        '<p title="SHADOWTITLE secret">SHADOWTEXT secret</p>'
+      // a cross-origin frame (the SDK host), so rrweb can't see into it and keeps its URL as rr_src
+      document.getElementById('embed').src = '{{API}}/embed/doc?token=IFRAMETOKEN99'
+    </script>
+  </body>
+</html>

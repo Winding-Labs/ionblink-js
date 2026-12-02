@@ -1,0 +1,17 @@
+node_modules/
+dist/
+coverage/
+.DS_Store
+.env
+.env.*
+!.env.example
+*.tgz
+.expo/
+.next/
+# the examples' generated native projects (expo prebuild); the React Native package's own native module is source
+ios/
+android/
+!packages/react-native/ios/
+!packages/react-native/android/
+packages/react-native/android/build/
+packages/react-native/android/.gradle/

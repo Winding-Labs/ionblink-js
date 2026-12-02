@@ -1,0 +1,619 @@
+// The core end to end in a DOM: basic mode stores and identifies nothing; full mode batches; withdrawal purges.
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { gunzipSync } from 'node:zlib'
+import { createIonBlink } from '../src/core'
+import type { BasicBeacon, RemoteConfig, WebBatch } from '../src/protocol'
+import type { IonBlink, ReplayApi, ReplayStart } from '../src/types'
+
+interface Sent {
+  url: string
+  body: unknown
+}
+let posts: Sent[] = []
+let beacons: Sent[] = []
+let config: Partial<RemoteConfig> = {}
+let answer: object = {}
+let idbOpened = 0
+let cfgFetches = 0
+const live: IonBlink[] = []
+let keyN = 0
+
+function decode(body: unknown): unknown {
+  if (typeof body === 'string') return JSON.parse(body)
+  return JSON.parse(gunzipSync(body as Uint8Array).toString())
+}
+
+console.debug = () => {} // the automation hints' DevTools probe logs at debug level
+
+beforeEach(() => {
+  posts = []
+  beacons = []
+  idbOpened = 0
+  cfgFetches = 0
+  answer = {}
+  localStorage.clear()
+  sessionStorage.clear()
+  for (const c of document.cookie.split(';')) if (c.trim()) document.cookie = c.split('=')[0]!.trim() + '=; max-age=0; path=/'
+  history.replaceState(null, '', '/')
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (String(url).includes('/v1/config/')) {
+      cfgFetches++
+      return new Response(JSON.stringify(config), { status: 200 })
+    }
+    posts.push({ url: String(url), body: decode(init!.body) })
+    return new Response(JSON.stringify(answer), { status: 202 })
+  }) as typeof fetch
+  Object.defineProperty(navigator, 'sendBeacon', {
+    configurable: true,
+    value: (url: string, body: string) => {
+      beacons.push({ url, body: JSON.parse(body) })
+      return true
+    },
+  })
+  Object.defineProperty(globalThis, 'indexedDB', {
+    configurable: true,
+    value: {
+      open: () => {
+        idbOpened++
+        return {} // a request that never completes: the queue stays in memory
+      },
+      deleteDatabase: () => ({}),
+    },
+  })
+})
+
+afterEach(() => {
+  for (const ib of live.splice(0)) ib.consent('off') // old instances keep their listeners: make them inert
+  localStorage.clear()
+})
+
+function make(
+  opts: Parameters<IonBlink['init']>[1] = {},
+  consentFirst?: Parameters<IonBlink['consent']>[0],
+  loadReplay: () => Promise<ReplayStart> = () => Promise.reject(new Error('no replay in tests')),
+): IonBlink {
+  const ib = createIonBlink({
+    dist: 'npm',
+    loadX: () => import('../src/x').then((m) => m.start),
+    loadReplay,
+  })
+  live.push(ib)
+  if (consentFirst) ib.consent(consentFirst)
+  ib.init('ib_pk_' + ('test' + ++keyN).padEnd(24, 'x'), opts)
+  return ib
+}
+
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms))
+const click = (el: Element) => el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 10, clientY: 10 }))
+
+describe('basic mode (no consent yet in an opt-in region)', () => {
+  test('stores nothing, opens no database, sends one id-free beacon per page with counts', async () => {
+    config = { region_requires_consent: true, replay: { sample: 1 }, kill: false }
+    document.body.innerHTML = '<button id="buy">Buy</button><input type="password" id="pw">'
+    const ib = make()
+    await tick(20)
+    expect(ib.state().mode).toBe('basic')
+    expect(ib.ids()).toBeUndefined()
+    ib.event('signup_started', { plan: 'pro' })
+    ib.event('signup_started')
+    click(document.getElementById('buy')!)
+    ib.set({ id: 'user_1', email: 'jane@example.com' })
+    const pw = document.getElementById('pw') as HTMLInputElement
+    pw.value = 'hunter2'
+    pw.dispatchEvent(new Event('input', { bubbles: true }))
+    await tick(20)
+    window.dispatchEvent(new Event('pagehide'))
+    await tick(5)
+
+    expect(localStorage.length).toBe(0)
+    expect(sessionStorage.length).toBe(0)
+    expect(document.cookie).toBe('')
+    expect(idbOpened).toBe(0)
+    expect(posts.length).toBe(0)
+    expect(beacons.length).toBe(1)
+    const b = beacons[0]!.body as BasicBeacon & Record<string, unknown>
+    expect(beacons[0]!.url).toContain('lane=basic')
+    expect(b).toMatchObject({ v: 1, lane: 'basic', page: '/', view: 1 })
+    expect(b.names).toEqual({ signup_started: 2, $click: 1 })
+    for (const k of ['anon', 'session', 'window', 'person', 'events', 'context']) expect(k in b).toBe(false)
+    const json = JSON.stringify(beacons)
+    expect(json).not.toContain('user_1')
+    expect(json).not.toContain('jane@example.com')
+    expect(json).not.toContain('hunter2')
+  })
+
+  test('requireConsent keeps basic even where the region does not ask', async () => {
+    config = { region_requires_consent: false, replay: { sample: 1 }, kill: false }
+    const ib = make({ requireConsent: true })
+    await tick(20)
+    expect(ib.state().mode).toBe('basic')
+    expect(localStorage.length).toBe(0)
+  })
+
+  test('consent on the page upgrades to full and sends the page view held in memory', async () => {
+    config = { region_requires_consent: true, replay: { sample: 0 }, kill: false }
+    const ib = make()
+    await tick(20)
+    ib.event('pricing_viewed')
+    ib.consent('full')
+    await ib.flush()
+    await tick(20)
+    expect(ib.state().mode).toBe('full')
+    const events = posts.flatMap((p) => (p.body as WebBatch).events.map((e) => e.e))
+    expect(events).toContain('$page')
+    expect(events).toContain('pricing_viewed')
+    expect(events).toContain('$consent')
+  })
+})
+
+describe('consent edge cases (security review)', () => {
+  // bun test runs in UTC, which the timezone guess counts as "requires consent" (as for Europe/*)
+  test('through a first-party proxy the server sees the proxy, not the visitor: the timezone guess stays a floor', async () => {
+    config = { region_requires_consent: false, replay: { sample: 1 }, kill: false } // a proxy server in the US
+    const viaProxy = make({ apiHost: '/ib' })
+    await tick(20)
+    expect(viaProxy.state().mode).toBe('basic')
+    expect(localStorage.length).toBe(0)
+    expect(posts.length).toBe(0)
+    const direct = make() // api.ionblink.com sees the visitor's own IP: its answer decides
+    await tick(20)
+    expect(direct.state().mode).toBe('replay')
+  })
+
+  test('Global Privacy Control turns replay off by default; an explicit choice still decides', async () => {
+    config = { region_requires_consent: false, replay: { sample: 1 }, kill: false }
+    Object.defineProperty(navigator, 'globalPrivacyControl', { configurable: true, value: true })
+    try {
+      const ib = make()
+      await tick(20)
+      expect(ib.state().mode).toBe('full')
+      expect(ib.state().replay).toEqual({ on: false, off_reason: 'mode' })
+      ib.consent('replay')
+      expect(ib.state().mode).toBe('replay')
+    } finally {
+      delete (navigator as { globalPrivacyControl?: boolean }).globalPrivacyControl
+    }
+  })
+
+  test('off sends nothing, not even the config request, until consent raises it', async () => {
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    const ib = make({}, 'off')
+    const site = make({ mode: 'off' })
+    await tick(20)
+    window.dispatchEvent(new Event('pagehide'))
+    await tick(5)
+    expect(ib.state().mode).toBe('off')
+    expect(site.state().mode).toBe('off')
+    expect(cfgFetches).toBe(0)
+    expect(posts.length + beacons.length).toBe(0)
+    ib.consent('full')
+    await tick(20)
+    expect(ib.state().mode).toBe('full')
+    expect(cfgFetches).toBe(1)
+  })
+})
+
+describe('full mode', () => {
+  test('the page view goes at once; then events coalesce (20 per request) with the envelope and context', async () => {
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    const ib = make({}, 'full')
+    await tick(20)
+    expect(ib.state().mode).toBe('full')
+    expect(posts.length).toBe(1) // the first batch, without waiting for the 5 s cadence: a visitor may leave in a second
+    const first = posts[0]!.body as WebBatch
+    expect(posts[0]!.url).toMatch(/^https:\/\/api\.ionblink\.com\/v1\/batch\?k=ib_pk_test\d+x+&lane=events/)
+    expect(first).toMatchObject({ v: 1, lane: 'events', mode: 'full', sdk: { name: 'ionblink-web', dist: 'npm' } })
+    expect(first.events.map((e) => e.e)).toEqual(['$page'])
+    expect(first.context!.page.path).toBe('/')
+    expect(first.anon).toBe(ib.ids()!.anon)
+    expect(first.session).toBe(ib.ids()!.session)
+    for (let i = 0; i < 25; i++) ib.event('step', { i })
+    await tick(30)
+    expect(posts.length).toBe(2) // 20 reached: one request; the other 5 wait for the 5 s timer or flush
+    const b = posts[1]!.body as WebBatch
+    expect(b.events.length).toBe(20)
+    expect(b.events[0]!.e).toBe('step')
+    expect(b.seq).toBe(first.seq + 1)
+    await ib.flush()
+    expect(posts.length).toBe(3)
+    expect((posts[2]!.body as WebBatch).events.length).toBe(5)
+    expect((posts[2]!.body as WebBatch).seq).toBe(b.seq + 1)
+    expect((posts[2]!.body as WebBatch).context).toBeUndefined() // context only when it changed
+  })
+
+  // in UTC the timezone asks, so the page starts in basic and the server's answer decides (a first visit elsewhere is
+  // held the same way: the transport waits for the answer, tested in transport.test.ts)
+  test('a page view waiting for the config answer goes at once when the answer allows it', async () => {
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    let answerConfig!: () => void
+    const gate = new Promise<void>((r) => (answerConfig = r))
+    const real = globalThis.fetch
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/v1/config/')) await gate
+      return real(url, init)
+    }) as typeof fetch
+    make()
+    await tick(30)
+    expect(posts.length).toBe(0) // the region's answer may still ask for consent
+    answerConfig()
+    await tick(30)
+    expect(posts.length).toBe(1)
+    expect((posts[0]!.body as WebBatch).events.map((e) => e.e)).toEqual(['$page'])
+  })
+
+  test('hidden hands what is queued to sendBeacon at once, uncompressed, and nothing is sent twice', async () => {
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    const ib = make({}, 'full')
+    await tick(20)
+    ib.event('read_more')
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+    try {
+      document.dispatchEvent(new Event('visibilitychange'))
+      const beaconed = beacons.flatMap((b) => (b.body as WebBatch).events || []).map((e) => e.e)
+      expect(beaconed).toContain('read_more') // in the same task: a phone may kill a hidden tab with no pagehide
+      expect(beacons.every((b) => !b.url.includes('z=gzip'))).toBe(true)
+    } finally {
+      delete (document as unknown as { visibilityState?: string }).visibilityState
+      document.dispatchEvent(new Event('visibilitychange')) // visible again: clears the replay stop timer
+    }
+    await tick(20)
+    const posted = posts.flatMap((p) => (p.body as WebBatch).events || []).map((e) => e.e)
+    expect(posted).not.toContain('read_more')
+    expect(ib.state().mode).toBe('full')
+  })
+
+  test('batches cut while hidden say so, and what the page logs after the hide goes by beacon at once', async () => {
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    const ib = make({}, 'full')
+    await tick(20)
+    ib.event('before_hide')
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+    try {
+      document.dispatchEvent(new Event('visibilitychange'))
+      // in the same task, by beacon (or by the keepalive fetch already carrying it)
+      const hide = [...beacons, ...posts].map((b) => b.body as WebBatch).filter((b) => b.events.some((e) => e.e === 'before_hide'))
+      expect(hide.length).toBe(1)
+      expect(hide[0]!.hidden).toBe(true)
+      expect(beacons.every((b) => (b.body as WebBatch).hidden === true)).toBe(true)
+      // the site's own hide handler, after ours (a landing page's engagement event): sent now (a keepalive fetch, else a beacon),
+      // not after the 5 s timer, which a phone may never let fire in a background tab
+      const nb = beacons.length
+      const np = posts.length
+      ib.event('after_hide')
+      await tick(5)
+      const late = [...beacons.slice(nb), ...posts.slice(np)].map((b) => b.body as WebBatch)
+      expect(late.flatMap((b) => b.events.map((e) => e.e))).toEqual(['after_hide'])
+      expect(late.every((b) => b.hidden === true)).toBe(true)
+    } finally {
+      delete (document as unknown as { visibilityState?: string }).visibilityState
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    // visible again: batches carry no marker and wait for the cadence as before
+    ib.event('back')
+    await tick(20)
+    expect(posts.flatMap((p) => (p.body as WebBatch).events.map((e) => e.e))).not.toContain('back')
+    await ib.flush()
+    const back = posts.map((p) => p.body as WebBatch).find((b) => b.events.some((e) => e.e === 'back'))!
+    expect(back.hidden).toBeUndefined()
+  })
+
+  test('a report-only CSP violation is no error and no warning; an enforced one is an error', async () => {
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const ib = make({}, 'full')
+      const violate = (disposition: 'report' | 'enforce', uri: string) =>
+        document.dispatchEvent(Object.assign(new Event('securitypolicyviolation'), { disposition, blockedURI: uri, effectiveDirective: 'connect-src', violatedDirective: 'connect-src' }))
+      const csp = () => posts.flatMap((p) => (p.body as WebBatch).events).filter((e) => e.e === '$error' && (e.p as { kind?: string }).kind === 'csp')
+      // a site's report-only policy "blocked" ingest while its batches got 202s
+      await tick(20)
+      violate('report', 'https://api.ionblink.com/v1/batch?k=ib_pk_x&lane=events')
+      violate('enforce', 'https://cdn.example.com/widget.js') // not the SDK's: no hint (that one is said once per page)
+      // the extras chunk handles them in order (replayed if it loads after them): once the second is in, the first was seen
+      for (let i = 0; i < 100 && !csp().length; i++) {
+        await ib.flush()
+        await tick(20)
+      }
+      expect(csp().map((e) => (e.p as { message?: string }).message)).toEqual(['blocked https://cdn.example.com/widget.js'])
+      expect(warn.mock.calls.some((c) => String(c[0]).includes('Content-Security-Policy'))).toBe(false)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  test('SPA navigation sends $page_leave and a new $page', async () => {
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    const ib = make({}, 'full')
+    await tick(20)
+    history.pushState(null, '', '/pricing?coupon=SECRET')
+    history.pushState(null, '', '/pricing?coupon=OTHER') // query-only change: not a page view
+    await ib.flush()
+    const ev = posts.flatMap((p) => (p.body as WebBatch).events)
+    expect(ev.map((e) => e.e)).toEqual(['$page', '$page_leave', '$signals', '$page'])
+    expect(ev[3]!.p).toMatchObject({ path: '/pricing', nav: 'push', from: '/' })
+    expect(JSON.stringify(posts)).not.toContain('SECRET')
+  })
+
+  test('identify switches the masking level and tags batches with the person', async () => {
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    const ib = make({}, 'full')
+    await tick(20)
+    expect(ib.state().mask).toBe('inputs')
+    ib.identify('user_42', { plan: 'pro' })
+    expect(ib.state().mask).toBe('controls')
+    ib.event('x')
+    await ib.flush()
+    const last = posts[posts.length - 1]!.body as WebBatch
+    expect(last.person).toBe('user_42')
+  })
+
+  test('the server flush_s hint is obeyed', async () => {
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    answer = { flush_s: 1 }
+    const ib = make({}, 'full')
+    await tick(20)
+    await ib.flush() // first answer carries flush_s: 1 (clamped to 2 s)
+    const n = posts.length
+    ib.event('later')
+    await tick(1500)
+    expect(posts.length).toBe(n)
+    await tick(700)
+    expect(posts.length).toBe(n + 1)
+  })
+
+  test('withdrawing consent purges the queue, deletes storage and sends only the withdrawal', async () => {
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    const ib = make({}, 'full')
+    await tick(20)
+    ib.event('queued_but_never_sent')
+    const anon = ib.ids()!.anon
+    expect(Object.keys(localStorage).some((k) => k.startsWith('ib_') && !k.startsWith('ib_consent_'))).toBe(true)
+    ib.consent({ analytics: false })
+    await tick(20)
+    expect(ib.state().mode).toBe('basic')
+    expect(ib.ids()).toBeUndefined()
+    expect(Object.keys(localStorage).filter((k) => !k.startsWith('ib_consent_'))).toEqual([])
+    expect(sessionStorage.length).toBe(0)
+    expect(JSON.stringify(posts)).not.toContain('queued_but_never_sent')
+    const w = beacons.find((b) => (b.body as WebBatch).events?.[0]?.e === '$consent')!
+    expect((w.body as WebBatch).anon).toBe(anon)
+    expect((w.body as WebBatch).events[0]!.p).toEqual({ mode: 'basic', analytics: false, replay: false, source: 'manual' })
+  })
+
+  test('headers() carries the ids for the site server to bind the session, and nothing without them', async () => {
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    const ib = make({}, 'full')
+    await tick(20)
+    const ids = ib.ids()!
+    expect(ib.headers()).toEqual({ 'x-ionblink-anon': ids.anon, 'x-ionblink-session': ids.session })
+    ib.consent({ analytics: false })
+    await tick(20)
+    expect(ib.headers()).toEqual({})
+  })
+
+  test('a throwing beforeSend keeps the event and reports one $sdk_error', async () => {
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    const ib = make(
+      {
+        beforeSend: () => {
+          throw new Error('app bug')
+        },
+      },
+      'full',
+    )
+    await tick(20)
+    expect(() => ib.event('a')).not.toThrow()
+    ib.event('b')
+    await ib.flush()
+    const ev = posts.flatMap((p) => (p.body as WebBatch).events)
+    expect(ev.filter((e) => e.e === 'a' || e.e === 'b').length).toBe(2)
+    expect(ev.filter((e) => e.e === '$sdk_error').length).toBe(1)
+  })
+})
+
+describe('clear errors for a wrong key (never echoing it)', () => {
+  test('a secret key refuses to start and says why; a malformed key warns once; a site key is quiet', async () => {
+    const err = spyOn(console, 'error').mockImplementation(() => {})
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const secret = 'ib_sk_' + 'z'.repeat(40)
+      const a = createIonBlink({ dist: 'npm', loadX: () => import('../src/x').then((m) => m.start), loadReplay: () => Promise.reject(new Error('x')) })
+      live.push(a)
+      a.init(secret)
+      await tick(5)
+      expect(a.state().mode).toBe('off')
+      expect(err.mock.calls.length).toBe(1)
+      expect(String(err.mock.calls[0]![0])).toContain('secret key')
+      expect(JSON.stringify(err.mock.calls)).not.toContain(secret)
+      const b = createIonBlink({ dist: 'npm', loadX: () => import('../src/x').then((m) => m.start), loadReplay: () => Promise.reject(new Error('x')) })
+      live.push(b)
+      b.init('pk_live_123', { apiHost: 'https://ingest.test' })
+      expect(warn.mock.calls.some((c) => String(c[0]).includes('does not look like a site key'))).toBe(true)
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('pk_live_123')
+      warn.mockClear()
+      make()
+      expect(warn.mock.calls.some((c) => String(c[0]).includes('site key'))).toBe(false)
+    } finally {
+      err.mockRestore()
+      warn.mockRestore()
+    }
+  })
+})
+
+describe('a secret key never goes out', () => {
+  test('refused with padding or in another case too (it would otherwise travel in the config URL and ?k=)', async () => {
+    const err = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      for (const k of [' ib_sk_' + 'z'.repeat(40), 'IB_SK_' + 'z'.repeat(40) + '\n']) {
+        const ib = createIonBlink({ dist: 'npm', loadX: () => import('../src/x').then((m) => m.start), loadReplay: () => Promise.reject(new Error('x')) })
+        live.push(ib)
+        ib.init(k)
+        await tick(20)
+        expect(ib.state().mode).toBe('off')
+      }
+      expect(err.mock.calls.length).toBe(2)
+      expect(posts.length + beacons.length).toBe(0)
+    } finally {
+      err.mockRestore()
+    }
+  })
+})
+
+describe('stays out of the page’s way', () => {
+  test('init returns at once: no storage, no request until the browser is idle; calls made meanwhile keep their time', async () => {
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    const ib = make()
+    const t0 = Date.now()
+    ib.event('early', { n: 1 })
+    expect(localStorage.length).toBe(0)
+    expect(posts.length).toBe(0)
+    expect(ib.ids()).toBeUndefined()
+    await tick(30)
+    expect(ib.ids()).toBeDefined()
+    await ib.flush()
+    const ev = posts.flatMap((p) => (p.body as WebBatch).events || []).find((e) => e.e === 'early')
+    expect(ev).toBeDefined()
+    expect(Math.abs(ev!.t - t0)).toBeLessThan(15)
+  })
+
+  test('a page left before boot still sends what was called (a returning visitor whose choice is known)', async () => {
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    const ib = make({}, { analytics: true, replay: false })
+    ib.event('left_fast')
+    window.dispatchEvent(new Event('pagehide'))
+    await tick(5)
+    const all = [...posts, ...beacons].flatMap((p) => (p.body as WebBatch).events || [])
+    expect(all.some((e) => e.e === 'left_fast')).toBe(true)
+  })
+
+  test('no cookie by default; storage "cookie" sets one first-party cookie under 100 bytes, without the person', async () => {
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    const a = make()
+    await tick(30)
+    a.identify('user_42')
+    await a.flush()
+    expect(document.cookie).toBe('')
+    a.consent('off')
+
+    const b = make({ storage: 'cookie' })
+    await tick(30)
+    b.identify('user_42')
+    await b.flush()
+    const cookies = document.cookie.split('; ').filter(Boolean)
+    expect(cookies.length).toBe(1)
+    expect(cookies[0]!.length).toBeLessThan(100)
+    expect(cookies[0]).not.toContain('user_42')
+    const ids = b.ids()!
+    expect(cookies[0]).toContain(ids.anon.replace(/-/g, ''))
+    expect(cookies[0]).toContain(ids.session.replace(/-/g, ''))
+  })
+})
+
+describe('dev errors', () => {
+  test('a CSP block of an SDK request says, once, which origin to allow and where', async () => {
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    make()
+    await tick(40)
+    const block = (uri: string) =>
+      document.dispatchEvent(Object.assign(new Event('securitypolicyviolation', { bubbles: true }), { blockedURI: uri, effectiveDirective: 'connect-src', violatedDirective: 'connect-src' }))
+    block('https://api.ionblink.com/v1/batch?k=ib_pk_x&lane=events')
+    block('https://api.ionblink.com/v1/config/ib_pk_x')
+    const said = warn.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('Content-Security-Policy'))
+    warn.mockRestore()
+    expect(said).toEqual(['[ionblink] Your Content-Security-Policy blocked https://api.ionblink.com. Add it to connect-src (and to script-src if you load the SDK from it).'])
+  })
+})
+
+describe('replay controller (in the extras chunk)', () => {
+  /** A stand-in recorder: counts loads, keeps the api it was started with, and its stops. */
+  function recorder() {
+    const r = { loads: 0, api: null as ReplayApi | null, stops: 0 }
+    const load = () => {
+      r.loads++
+      const start: ReplayStart = (api) => {
+        r.api = api
+        return { flush: () => {}, stop: () => void r.stops++ }
+      }
+      return Promise.resolve(start)
+    }
+    return { r, load }
+  }
+  const replayEvents = () => posts.flatMap((p) => (p.body as WebBatch).events || []).filter((e) => e.e === '$replay').map((e) => e.p)
+
+  test('starts after load and idle once sampled in; consent lowered to full stops it and says so', async () => {
+    config = { region_requires_consent: false, replay: { sample: 1, mask_selectors: ['.secret'] }, kill: false }
+    const { r, load } = recorder()
+    const ib = make({ replay: { maskSelectors: ['.mine'] } }, undefined, load)
+    await tick(40)
+    expect(ib.state().replay).toEqual({ on: true })
+    expect(r.loads).toBe(1)
+    expect(r.api!.level).toBe('inputs')
+    expect(r.api!.mask).toEqual(['.mine', '.secret'])
+    ib.consent('full')
+    await ib.flush()
+    expect(r.stops).toBe(1)
+    expect(ib.state().replay).toEqual({ on: false, off_reason: 'mode' })
+    expect(replayEvents()).toEqual([{ state: 'started' }, { state: 'stopped', reason: 'mode' }])
+  })
+
+  test('sampled out or on a blocked path: the replay chunk is never fetched; leaving the blocked path starts it', async () => {
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    const a = recorder()
+    const ib = make({}, undefined, a.load)
+    await tick(40)
+    expect(ib.state().replay).toEqual({ on: false, off_reason: 'sampled_out' })
+    expect(a.r.loads).toBe(0)
+    ib.consent('off')
+
+    config = { region_requires_consent: false, replay: { sample: 1 }, kill: false }
+    history.replaceState(null, '', '/settings/billing')
+    const b = recorder()
+    const ib2 = make({ replay: { blockPaths: ['/settings/*'] } }, undefined, b.load)
+    await tick(40)
+    expect(ib2.state().replay).toEqual({ on: false, off_reason: 'blocked_path' })
+    expect(b.r.loads).toBe(0)
+    history.pushState(null, '', '/pricing')
+    await tick(40)
+    expect(ib2.state().replay).toEqual({ on: true })
+    expect(b.r.loads).toBe(1)
+    history.pushState(null, '', '/settings/team')
+    expect(ib2.state().replay).toEqual({ on: false, off_reason: 'blocked_path' })
+    expect(b.r.stops).toBe(1)
+  })
+
+  test('the recorder gets what decides the inspector: the site’s console and network switches, the page’s options', async () => {
+    config = { region_requires_consent: false, replay: { sample: 1, console: true, network: true }, kill: false }
+    const { r, load } = recorder()
+    make({ apiHost: '/ib', replay: { network: false } }, 'replay', load) // a proxy host: the timezone may ask, so consent first
+    await tick(40)
+    expect(r.api!.cfg()).toMatchObject({ console: true, network: true })
+    expect(r.api!.opts).toEqual({ network: false })
+    expect(r.api!.fresh).toBe(true) // consent at boot: the page's earlier requests may be read
+  })
+
+  test('a recording that waited for the visitor’s consent reads no requests from before it', async () => {
+    config = { region_requires_consent: true, replay: { sample: 1, network: true }, kill: false }
+    const { r, load } = recorder()
+    const ib = make({ requireConsent: true }, undefined, load)
+    await tick(40)
+    expect(r.api).toBeNull()
+    ib.consent('replay')
+    await tick(40)
+    expect(r.api!.fresh).toBe(false)
+  })
+
+  test('a stricter mask restarts the recorder with a new snapshot at that level', async () => {
+    config = { region_requires_consent: false, replay: { sample: 1 }, kill: false }
+    const { r, load } = recorder()
+    const ib = make({}, undefined, load)
+    await tick(40)
+    expect(ib.state().replay.on).toBe(true)
+    ib.mask('text')
+    await tick(40)
+    expect(r.stops).toBe(1)
+    expect(r.loads).toBe(2) // each start asks the loader; the real loaders fetch the chunk once
+    expect(r.api!.level).toBe('text')
+    expect(ib.state()).toMatchObject({ mask: 'text', replay: { on: true } })
+  })
+})

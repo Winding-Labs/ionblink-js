@@ -1,0 +1,26 @@
+// Fields and whether they are sensitive (never captured). Used by the unit test of the no-selector rule and, in real
+// Chrome, against the SENSITIVE selector (demo/verify.ts), so the two stay in step.
+export const SENSITIVE_CASES: [string, boolean][] = [
+  ['<input type="password">', true],
+  ['<input type="EMAIL">', true],
+  ['<input type="tel">', true],
+  ['<input type="hidden">', true],
+  ['<input type="text">', false],
+  ['<input autocomplete="cc-exp">', true],
+  ['<input autocomplete="one-time-code">', true],
+  ['<input autocomplete="new-password">', true],
+  ['<input autocomplete="name">', false],
+  ['<input name="user_pwd">', true],
+  ['<input id="ApiToken">', true],
+  ['<input name="IBAN">', true],
+  ['<input name="pin">', true],
+  ['<input name="shipping">', false],
+  ['<input name="opinion">', false],
+  ['<textarea name="secret_notes"></textarea>', true],
+  ['<textarea id="otp"></textarea>', false],
+  ['<textarea name="bio"></textarea>', false],
+  ['<select name="card_type"></select>', false],
+  ['<input name="search">', false],
+  ['<input name="cardNumber">', true],
+  ['<input name="Email_Address">', true],
+]

@@ -1,0 +1,181 @@
+// The lazy replay chunk: rrweb's recorder (record-only) with the masking options for the current level (mask.ts),
+// and the chunking of its output. Loaded only when the mode is `replay` and remote config samples the session in.
+// The core decides whether to record and wraps each chunk in a ReplayChunk envelope (ids, seq) for the replay lane.
+// When the site turned console or network capture on (remote config) and the page didn't refuse it (init options),
+// it loads the inspector chunk (inspect.ts), whose plugin events join the same chunks, and stops it with the recorder.
+
+import { record } from '@rrweb/record'
+import type { ReplayOffReason, RrwebEvent } from './protocol'
+import type { InspectHandle, InspectStart, ReplayApi, ReplayHandle } from './types'
+import { maskAttrsFn, replayOptions, validSelectors } from './mask'
+import { maskUrl, scrub, seg } from './scrub'
+
+/** Raw size estimate per chunk: a full snapshot alone fills one. Gzip usually lands under the 60 KB batch cap, and the
+ *  core splits a bigger chunk before sending; a full snapshot is one event and can't be split, so a heavy page's goes
+ *  as it is, and ingest writes it to R2 itself when it is over 120 KB (up to 2 MB as sent). */
+const CHUNK = 200 * 1024
+/** Per page load, across restarts (rotation, masking changes): past this, recording stops ('budget'). */
+const PAGE_MAX = 20 * 1024 * 1024
+let total = 0
+const CRAWLER = /bot\b|crawl|spider|slurp|facebookexternalhit|embedly|lighthouse|pagespeed/i
+/** ≈ 50 ms for the full snapshot on a mid-range device. */
+const MAX_ELEMENTS = 15000
+
+/** rrweb's serialized node (rrweb-snapshot): type 2 is an element. */
+interface SNode {
+  type: number
+  id: number
+  attributes?: Record<string, unknown>
+  childNodes?: SNode[]
+}
+
+/** `loadInspect`: the inspector chunk, from the build's entry (replay-cdn.ts: a script with integrity; replay-npm.ts:
+ *  a dynamic import), so neither the core nor this file carries a way to load it. */
+export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>): ReplayHandle | ReplayOffReason {
+  if (CRAWLER.test(navigator.userAgent)) return 'crawler'
+  if (document.getElementsByTagName('*').length > MAX_ELEMENTS) return 'dom_too_large'
+  const extraMask = validSelectors(api.mask)
+  const fix = maskAttrsFn(api.level, extraMask)
+  const el = (id: number): Element | null => {
+    const n = record.mirror.getNode(id) as Node | null
+    return n && n.nodeType === 1 ? (n as Element) : null
+  }
+  /** Masks the attributes of a serialized tree (iterative: DOM depth is unbounded). */
+  function walk(root: SNode | undefined): void {
+    const st = root ? [root] : []
+    while (st.length) {
+      const n = st.pop()!
+      if (n.type === 2 && n.attributes) fix(n.attributes, el(n.id), false)
+      if (n.childNodes) for (const c of n.childNodes) st.push(c)
+    }
+  }
+  /** Attribute values and the page URL leave the browser only through here (rrweb has no hook for either). */
+  function maskEvent(ev: RrwebEvent): void {
+    const d = ev.data as {
+      href?: string
+      node?: SNode
+      source?: number
+      adds?: { node: SNode }[]
+      attributes?: { id: number; attributes: Record<string, unknown> }[]
+    } | null
+    if (!d) return
+    if (ev.type === 4 && d.href) d.href = maskUrl(d.href).url // meta: the page URL, query values masked
+    else if (ev.type === 2) walk(d.node)
+    else if (ev.type === 3 && d.source === 0) {
+      if (d.adds) for (const a of d.adds) walk(a.node)
+      if (d.attributes) for (const m of d.attributes) fix(m.attributes, el(m.id), true)
+    }
+  }
+  let buf: RrwebEvent[] = []
+  let bytes = 0
+  let timer: ReturnType<typeof setTimeout> | 0 = 0
+  let live = true
+
+  function flush(): void {
+    if (timer) clearTimeout(timer)
+    timer = 0
+    if (!buf.length) return
+    const b = buf
+    buf = []
+    bytes = 0
+    api.send(b)
+  }
+
+  function emit(ev: RrwebEvent): void {
+    if (!live) return
+    if (total > PAGE_MAX) {
+      live = false
+      buf = []
+      api.stop('budget')
+      return
+    }
+    if (ev.type === 4 && buf.length) flush() // a new recording (meta + full snapshot) starts its own chunk
+    maskEvent(ev)
+    buf.push(ev)
+    const d = ev.data as { adds?: unknown[]; texts?: unknown[]; attributes?: unknown[] } | null
+    const est =
+      ev.type === 2
+        ? CHUNK
+        : ev.type === 6
+          ? 60 + JSON.stringify(d).length // a console line (≤ 2 KB) or a request
+          : 120 + (d && d.adds ? d.adds.length * 400 : 0) + (d && d.texts ? d.texts.length * 60 : 0) + (d && d.attributes ? d.attributes.length * 80 : 0)
+    bytes += est
+    total += est
+    if (bytes >= CHUNK) flush()
+    else if (!timer)
+      timer = setTimeout(() => {
+        try {
+          flush()
+        } catch (e) {
+          api.report('replay.flush', e)
+        }
+      }, api.every())
+  }
+
+  const stop = record({
+    ...replayOptions(api.level, extraMask, validSelectors(api.block)),
+    emit: (e) => {
+      try {
+        emit(e as unknown as RrwebEvent)
+      } catch (x) {
+        api.report('replay.emit', x)
+      }
+    },
+    errorHandler: (e: unknown) => {
+      api.report('rrweb', e) // rrweb's own errors are counted and reported; the host page's are never touched
+      return true
+    },
+  })
+  // console and network: both the site (remote config, read again on every line: a later config turns it off) and the
+  // page (init options) must allow each
+  let ins: InspectHandle | null = null
+  const o = api.opts
+  const net = o.network
+  const allow = (k: 'console' | 'network'): boolean => {
+    const c = api.cfg()
+    return !!c && c[k] === true && o[k] !== false
+  }
+  if (loadInspect && (allow('console') || allow('network')))
+    loadInspect().then(
+      (start) => {
+        if (!live) return
+        // an exception here (a frozen console, say) would otherwise surface as the page's unhandled rejection
+        try {
+          ins = start({
+            get console() {
+              return allow('console')
+            },
+            get network() {
+              return allow('network')
+            },
+            star: api.level === 'text',
+            fresh: api.fresh,
+            keep: net && typeof net === 'object' && Array.isArray(net.keepParams) ? net.keepParams.filter((k) => typeof k === 'string').slice(0, 20) : [],
+            push: (e) => {
+              try {
+                emit(e)
+              } catch (x) {
+                api.report('inspect.emit', x)
+              }
+            },
+            report: api.report,
+            scrub,
+            seg,
+          })
+        } catch (e) {
+          api.report('inspect.start', e)
+        }
+      },
+      (e: unknown) => api.report('inspect.load', e), // blocked or offline: the recording goes on without them
+    )
+  return {
+    flush,
+    stop() {
+      if (ins) ins.stop() // finished requests waiting for their timings go out with this last chunk
+      ins = null
+      live = false
+      if (stop) stop()
+      flush()
+    },
+  }
+}

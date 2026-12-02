@@ -1,0 +1,65 @@
+{
+  "name": "ionblink-react",
+  "version": "0.1.1",
+  "description": "IonBlink for React and Next.js: a provider that keeps identity in step with your auth, a hook, and App Router helpers for a first-party route.",
+  "license": "MIT",
+  "author": "Winding Labs",
+  "homepage": "https://ionblink.com/docs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Winding-Labs/ionblink-js.git",
+    "directory": "packages/react"
+  },
+  "bugs": "https://github.com/Winding-Labs/ionblink-js/issues",
+  "keywords": ["analytics", "react", "nextjs", "app-router", "session-replay", "agents", "ionblink"],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/cjs/index.cjs",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.cjs"
+    },
+    "./next": {
+      "types": "./dist/types/next.d.ts",
+      "import": "./dist/esm/next.js",
+      "require": "./dist/cjs/next.cjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "bun run build.ts",
+    "size": "bun run scripts/size.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "bun test",
+    "check": "bun run typecheck && bun test && bun run build && bun run size"
+  },
+  "peerDependencies": {
+    "ionblink-js": ">=0.1.0 <1",
+    "react": ">=18"
+  },
+  "devDependencies": {
+    "@happy-dom/global-registrator": "21.0.4",
+    "@types/bun": "1.4.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.2",
+    "ionblink-js": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "7.0.2"
+  }
+}

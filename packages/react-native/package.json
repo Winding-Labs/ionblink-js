@@ -1,0 +1,88 @@
+{
+  "name": "ionblink-react-native",
+  "version": "0.1.2",
+  "description": "IonBlink for React Native and Expo (Expo Go included): product analytics built for agents. Events, screens, sessions, app lifecycle, taps, agent hints.",
+  "license": "MIT",
+  "author": "Winding Labs",
+  "homepage": "https://ionblink.com/docs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Winding-Labs/ionblink-js.git",
+    "directory": "packages/react-native"
+  },
+  "bugs": "https://github.com/Winding-Labs/ionblink-js/issues",
+  "keywords": ["analytics", "product-analytics", "react-native", "expo", "expo-router", "agents", "ionblink"],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/cjs/index.cjs",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/types/index.d.ts",
+  "react-native": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "react-native": "./src/index.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.cjs"
+    },
+    "./expo-router": {
+      "types": "./dist/types/expo-router.d.ts",
+      "react-native": "./src/expo-router.ts",
+      "import": "./dist/esm/expo-router.js",
+      "require": "./dist/cjs/expo-router.cjs"
+    },
+    "./protocol": {
+      "types": "./dist/types/protocol.d.ts",
+      "import": "./dist/esm/protocol.js",
+      "require": "./dist/cjs/protocol.cjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "src",
+    "ios",
+    "android/build.gradle",
+    "android/src",
+    "expo-module.config.json",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "bun run build.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "bun test",
+    "check": "bun run typecheck && bun test && bun run build"
+  },
+  "peerDependencies": {
+    "@react-native-async-storage/async-storage": ">=1.21",
+    "expo-application": ">=5",
+    "expo-crypto": ">=12.1",
+    "expo-device": ">=5",
+    "expo-localization": ">=14",
+    "expo-router": ">=3",
+    "react": ">=18",
+    "react-native": ">=0.73"
+  },
+  "peerDependenciesMeta": {
+    "@react-native-async-storage/async-storage": { "optional": true },
+    "expo-application": { "optional": true },
+    "expo-crypto": { "optional": true },
+    "expo-device": { "optional": true },
+    "expo-localization": { "optional": true },
+    "expo-router": { "optional": true },
+    "react": { "optional": true },
+    "react-native": { "optional": true }
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "@types/react": "19.3.3",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  }
+}

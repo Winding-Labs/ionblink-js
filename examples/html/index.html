@@ -1,0 +1,37 @@
+<!doctype html>
+<!--
+  IonBlink on a plain HTML page: one script tag, no build step.
+  Replace ib_pk_… with your site key (Sites in the IonBlink app), then open this file through any local server
+  (`bunx serve .` or `python3 -m http.server`) and watch the console: on localhost the SDK logs what it sends.
+  Add your local origin (localhost:3000, for example) to Allowed origins in Sites, or IonBlink refuses the events.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>IonBlink: plain HTML</title>
+    <script src="https://cdn.ionblink.com/sdk/v1.js" data-key="ib_pk_…" async></script>
+  </head>
+  <body>
+    <h1>Pricing</h1>
+
+    <!-- clicks are captured for you; data-ib-name gives a target a stable name -->
+    <button data-ib-name="start-trial" onclick="window.ionblink && ionblink.event('Trial Started', { plan: 'pro' })">
+      Start
+    </button>
+
+    <form onsubmit="event.preventDefault()">
+      <!-- values are never captured; this field isn't even focus-tracked by value or length -->
+      <label>Email <input type="email" name="email" /></label>
+      <label>Company <input name="company" /></label>
+      <button>Sign up</button>
+    </form>
+
+    <!-- text inside data-ib-mask never leaves the page, at any masking level -->
+    <p data-ib-mask>Account number 12345678</p>
+
+    <!-- your consent banner calls consent(); visitors in opt-in regions start in a cookieless, id-free mode -->
+    <button onclick="ionblink.consent({ analytics: true, replay: true })">Accept</button>
+    <button onclick="ionblink.consent({ analytics: false })">Reject</button>
+  </body>
+</html>

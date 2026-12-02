@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>IonBlink SDK demo</title>
+    <!-- The inline snippet: queues calls until the SDK arrives (dist/snippet.html is the minified copy). -->
+    <script>
+      ;(function (w, d, key, opts) {
+        if (w.ionblink) return
+        var q = []
+        var ib = (w.ionblink = { _q: q, _k: key, _o: opts || {} })
+        'init event set identify page reset consent mask flush ready'.split(' ').forEach(function (m) {
+          ib[m] = function () {
+            q.push([m, Array.prototype.slice.call(arguments), Date.now()])
+          }
+        })
+        var s = d.createElement('script')
+        s.async = true
+        s.src = (ib._o.apiHost || 'https://api.ionblink.com') + '/sdk/v1.js'
+        ;(d.head || d.documentElement).appendChild(s)
+      })(window, document, '{{KEY}}', { apiHost: '{{API}}', debug: true })
+      ionblink.event('queued_before_load', { source: 'snippet' })
+    </script>
+    <style>
+      body { font: 16px/1.5 system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; color: #1d1d1f; }
+      button, input { font: inherit; padding: 0.4rem 0.7rem; margin: 0.2rem 0; }
+      label { display: block; margin-top: 0.6rem; }
+      section { border-top: 1px solid #ddd; padding: 1rem 0; }
+      #rage { width: 160px; }
+      .tall { height: 1400px; background: linear-gradient(#fff, #eef); }
+    </style>
+  </head>
+  <body>
+    <h1 id="title">IonBlink demo shop</h1>
+    <p class="bio">Questions? Write to jane.doe@example.com or call +1 415 555 0134.</p>
+
+    <section>
+      <button id="add" onclick="ionblink.event('added_to_cart', { sku: 'SKU-1', price: 49 })">Add to cart</button>
+      <button id="rage" onclick="void 0">Apply coupon</button>
+      <a id="dead" href="/nowhere" onclick="event.preventDefault()">Dead link</a>
+      <button id="login" onclick="ionblink.identify('user_42', { plan: 'pro' })">Sign in as user_42</button>
+    </section>
+
+    <section>
+      <form id="checkout" action="/pay" onsubmit="event.preventDefault()">
+        <label>Email <input id="email" name="email" type="email" autocomplete="email" /></label>
+        <label>Password <input id="password" name="password" type="password" autocomplete="current-password" /></label>
+        <label>Card number <input id="card" name="cardNumber" inputmode="numeric" autocomplete="cc-number" /></label>
+        <label>First name <input id="first" name="first_name" /></label>
+        <button id="pay" type="submit">Pay now</button>
+      </form>
+    </section>
+
+    <section>
+      <button id="nav-pricing" onclick="history.pushState(null, '', '/spa/pricing?coupon=SECRET123')">Go to /spa/pricing</button>
+      <button id="nav-about" onclick="history.pushState(null, '', '/spa/about')">Go to /spa/about</button>
+      <button id="boom" onclick="setTimeout(function () { throw new TypeError('demo failure for jane.doe@example.com') })">Throw an error</button>
+      <button id="reject" onclick="Promise.reject(new Error('demo rejection'))">Unhandled rejection</button>
+      <button id="mutate" onclick="document.getElementById('title').setAttribute('title', 'Signed in as jane.doe@example.com'); document.body.insertAdjacentHTML('beforeend', '<p><a href=/invite?code=SECRETINVITE>Invite a friend</a></p>')">Change the page</button>
+    </section>
+
+    <div class="tall"></div>
+  </body>
+</html>

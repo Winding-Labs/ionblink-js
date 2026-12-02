@@ -1,0 +1,26 @@
+# IonBlink JavaScript SDKs
+
+> IonBlink is product analytics built for agents: it watches every visitor to a site or app, people and AI agents alike, and says who will buy, who is stuck and where agents fail. This repository holds its MIT-licensed SDKs for the browser (ionblink-js, also served as a script tag at https://api.ionblink.com/sdk/v1.js), React and Next.js (ionblink-react), and React Native and Expo (ionblink-react-native). Server events use ionblink-node, in its own repository.
+
+Key facts: start with `ionblink.init('ib_pk_…')` (a public site key) or `<IonBlinkProvider siteKey="ib_pk_…">`; identify with your own user id, never an email (`ionblink.set({ id, email, name })`, `ionblink.reset()` on sign-out); inputs are masked by default; secret keys (`ib_sk_…`) never go in client code.
+
+## Install and use
+
+- [AGENTS.md](https://github.com/Winding-Labs/ionblink-js/blob/main/AGENTS.md): step-by-step install for coding agents, per framework
+- [README](https://github.com/Winding-Labs/ionblink-js/blob/main/README.md): overview, quickstart, packages and sizes
+- [ionblink-js](https://github.com/Winding-Labs/ionblink-js/blob/main/packages/browser/README.md): browser API, options, consent, masking, first-party proxy, debugging
+- [ionblink-react](https://github.com/Winding-Labs/ionblink-js/blob/main/packages/react/README.md): provider, hook, Next.js App Router
+- [ionblink-react-native](https://github.com/Winding-Labs/ionblink-js/blob/main/packages/react-native/README.md): React Native and Expo, expo-router
+- [ionblink-node](https://github.com/Winding-Labs/ionblink-node/blob/main/README.md): server events from Node, Bun, Deno and edge runtimes
+
+## Reference
+
+- [PROTOCOL.md](https://github.com/Winding-Labs/ionblink-js/blob/main/PROTOCOL.md): the wire protocol, every event and field
+- [Examples](https://github.com/Winding-Labs/ionblink-js/tree/main/examples): plain HTML, Vite + React, Next.js App Router, Expo Router
+- [Setup with an IonBlink setup code](https://app.ionblink.com/setup.md): the one-prompt flow that also connects IonBlink's MCP server
+
+## Optional
+
+- [CONTRIBUTING.md](https://github.com/Winding-Labs/ionblink-js/blob/main/CONTRIBUTING.md)
+- [SECURITY.md](https://github.com/Winding-Labs/ionblink-js/blob/main/SECURITY.md)
+- [ionblink-js changelog](https://github.com/Winding-Labs/ionblink-js/blob/main/packages/browser/CHANGELOG.md)

@@ -1,0 +1,93 @@
+// Size budgets in brotli (quality 11, what cdn.ionblink.com serves; KB = 1024 bytes), checked on built files. Fails
+// (exit 1) when a budget breaks; gzip is printed alongside. Budgets sit just above today's sizes: growth is a decision.
+//   core (CDN v1.js)      ≤ 10.67 KB the script tag's download: identity, consent, pages, context, batching, transport,
+//                                    remote config and the kill switch (what a visitor who leaves in the first second needs);
+//                                    10.7 -> 10.75 for the 2026-12-01 security review's consent and scrubbing fixes;
+//                                    10.75 -> 10.77 for the two remote config keys that turn console and network capture
+//                                    on (0.1.3: +21 bytes; the inspector itself, its name and its integrity live in the
+//                                    replay chunk, which loads it);
+//                                    10.77 -> 10.67 when the core began to be measured with its chunk hashes zeroed
+//                                    (below): they cost ~110 bytes as built, so it's the same limit for our code, with
+//                                    ~10 bytes for the minifier's renaming
+//   extras chunk          ≤ 8 KB     signals, autocapture, vitals, offline queue, the replay controller; fetched at boot (idle)
+//   replay chunk          ≤ 23.1 KB  rrweb's recorder; only when a session is recorded, after the load event, at idle;
+//                                    23 -> 23.1 for the 2026-12-02 replay audit's three mask.ts fixes (PostHog's markers,
+//                                    hashed image names, big data: URIs out of a huge inlined stylesheet): 23,414 ->
+//                                    ~23,560 bytes together, 10 past 23 KB
+//   inspector chunk       ≤ 4 KB     console and network capture; loaded by the replay chunk only for a recording the site
+//                                    turned it on for
+//   snippet               ≤ 0.3 KB   inline
+//   npm initial           ≤ 11 KB    a consumer bundle (minified by esbuild alone, as an app's bundler would) of `import { ionblink } from 'ionblink-js'; ionblink.init(…)`
+//                                    (proves the lazy chunks stay out of the initial graph)
+import { build } from 'esbuild'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { brotliCompressSync, constants, gzipSync } from 'node:zlib'
+
+const dist = join(import.meta.dir, '..', 'dist')
+const gz = (b: Uint8Array | string): number => gzipSync(b, { level: 9 }).length
+const br = (b: Uint8Array | string): number => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).length
+const kb = (n: number): string => (n / 1024).toFixed(2) + ' KB'
+
+const files = readdirSync(dist)
+const xf = files.find((f) => /^x-[0-9a-f]+\.js$/.test(f))
+const rf = files.find((f) => /^r-[0-9a-f]+\.js$/.test(f))
+const inf = files.find((f) => /^i-[0-9a-f]+\.js$/.test(f))
+if (!xf || !rf || !inf) throw new Error('run `bun run build` first')
+
+const fixture = await build({
+  stdin: { contents: "import { ionblink } from './dist/esm/index.js'; ionblink.init('ib_pk_x')", resolveDir: join(import.meta.dir, '..'), loader: 'js' },
+  bundle: true,
+  minify: true,
+  format: 'esm',
+  splitting: true,
+  outdir: '/tmp/ib-size-fixture',
+  write: false,
+  metafile: true,
+  platform: 'browser',
+})
+// the initial graph: the entry plus every chunk it imports statically (shared chunks included); the rest is lazy
+const outs = fixture.metafile.outputs
+const base = (p: string): string => p.slice(p.lastIndexOf('/') + 1)
+const byName = new Map(fixture.outputFiles.map((f) => [base(f.path), f]))
+const entryKey = Object.keys(outs).find((k) => outs[k]!.entryPoint)!
+const initial = new Set<string>()
+const walk = (k: string): void => {
+  if (initial.has(k)) return
+  initial.add(k)
+  for (const i of outs[k]!.imports) if (i.kind === 'import-statement' && outs[i.path]) walk(i.path)
+}
+walk(entryKey)
+const sizeOf = (keys: string[], f = br): number => keys.reduce((n, k) => n + f(byName.get(base(k))!.contents), 0)
+const jsKeys = Object.keys(outs).filter((k) => k.endsWith('.js'))
+const npmInitial = sizeOf(jsKeys.filter((k) => initial.has(k)))
+const npmInitialGz = sizeOf(jsKeys.filter((k) => initial.has(k)), gz)
+const lazy = sizeOf(jsKeys.filter((k) => !initial.has(k)))
+
+const file = (f: string): Uint8Array => readFileSync(join(dist, f))
+// The core carries the lazy chunks' names and integrity (x-<hash>.js, r-<hash>.js, two sha256-…): hashes of their
+// bytes, changed by any edit to a chunk, and incompressible. With the core's code unchanged they moved its size by up
+// to 80 bytes (11,013 to 11,095 over 200 random stand-ins; 11,022 to 11,031 across one change's builds), so the core is
+// measured with each zeroed, same length: 11,022 -> 10,913 bytes for 0.1.5. What's left is esbuild choosing minified
+// names by the file's character frequencies, which the hashes shift (the same code measures 10,913 to 10,919).
+const core = (): string =>
+  readFileSync(join(dist, 'v1.js'), 'utf8')
+    .replace(/\b[xri]-[0-9a-f]+\.js/g, (m) => m.slice(0, 2) + '0'.repeat(m.length - 5) + '.js')
+    .replace(/(sha\d+-)([A-Za-z0-9+/]+=*)/g, (_, a: string, h: string) => a + 'A'.repeat(h.length))
+const rows: [string, number, number, number][] = [
+  ['core (dist/v1.js, hashes zeroed)', br(core()), gz(core()), 10.67 * 1024],
+  [`extras chunk (dist/${xf})`, br(file(xf)), gz(file(xf)), 8 * 1024],
+  [`replay chunk (dist/${rf})`, br(file(rf)), gz(file(rf)), 23.1 * 1024],
+  [`inspector chunk (dist/${inf})`, br(file(inf)), gz(file(inf)), 4 * 1024],
+  ['snippet (dist/snippet.min.js)', br(file('snippet.min.js')), gz(file('snippet.min.js')), 0.3 * 1024],
+  ['npm initial (consumer bundle)', npmInitial, npmInitialGz, Math.round(11.1 * 1024)], // 11.00 -> 11.10 for headers() (verified identities, 2026-12-01)
+]
+let ok = true
+for (const [name, size, gzSize, limit] of rows) {
+  const pass = size <= limit
+  ok &&= pass
+  console.log(`${pass ? 'ok  ' : 'FAIL'} ${name.padEnd(36)} ${kb(size).padStart(10)} br  ${kb(gzSize).padStart(10)} gz  (budget ${kb(limit)} br)`)
+}
+console.log(`     core as served (with its hashes)    ${kb(br(file('v1.js'))).padStart(10)} br`)
+console.log(`     npm lazy chunks (extras, replay, inspector) ${kb(lazy).padStart(10)} br`)
+if (!ok) process.exit(1)

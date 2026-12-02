@@ -1,0 +1,8 @@
+{
+  "expo": {
+    "name": "IonBlink example",
+    "slug": "ionblink-example",
+    "scheme": "ionblink-example",
+    "plugins": ["expo-router"]
+  }
+}

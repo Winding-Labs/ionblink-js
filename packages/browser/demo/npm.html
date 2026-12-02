@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>IonBlink npm demo</title>
+    <!-- What a bundler does with `import { ionblink } from 'ionblink-js'`: the ESM build and its split chunks. -->
+    <script type="importmap">
+      { "imports": { "@rrweb/record": "/deps/rrweb-record.js" } }
+    </script>
+    <script type="module">
+      import { ionblink } from '/npm/index.js'
+      ionblink.init('ib_pk_demo_npm', { apiHost: '{{API}}', debug: true })
+      ionblink.event('npm_loaded')
+      window.ionblink = ionblink
+    </script>
+  </head>
+  <body>
+    <h1>npm install</h1>
+    <label>Password <input id="password" type="password" /></label>
+    <button id="hello" onclick="ionblink.event('hello_clicked')">Hello</button>
+  </body>
+</html>

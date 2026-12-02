@@ -1,0 +1,6 @@
+# Every pull request asks the maintainer for a review. The workflows, the package manifests and the lockfile are the
+# supply chain: a change there is reviewed before anything else.
+*                    @ivolo
+/.github/            @ivolo
+**/package.json      @ivolo
+/bun.lock            @ivolo

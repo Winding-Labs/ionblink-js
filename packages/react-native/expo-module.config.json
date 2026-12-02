@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["IonBlinkReplayModule"]
+  },
+  "android": {
+    "modules": ["com.ionblink.reactnative.IonBlinkReplayModule"]
+  }
+}

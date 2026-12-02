@@ -1,0 +1,102 @@
+# Publishes one package to npm when a `<package>@<version>` tag on main is pushed (ionblink-js@0.2.0,
+# ionblink-react@0.2.0, ionblink-react-native@0.2.0). Per release only, never on a push or a PR.
+#
+# npm trusted publishing (OIDC, no NPM_TOKEN anywhere) with provenance. Each package's trusted publisher on npmjs.com
+# is Winding-Labs/ionblink-js, this workflow file (release.yml) and the `npm` environment.
+#
+# Two jobs, so the npm OIDC token never shares a job with dependencies or tooling:
+#   build    checks the tag, installs, typechecks, tests, builds, packs, and uploads the tarball. No id-token.
+#   publish  the `npm` environment (release tags only) and id-token: downloads that tarball, checks its name and
+#            version against the tag, and publishes it. No checkout, no install.
+# Both run on GitHub-hosted ubuntu-24.04: npm trusted publishing accepts only GitHub-hosted runners, and the tarball it
+# publishes is built on one too. Only release tags start this workflow, so it never runs per PR.
+name: release
+
+on:
+  push:
+    tags: ['ionblink-js@*', 'ionblink-react@*', 'ionblink-react-native@*']
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # no-cache: the bun binary is downloaded fresh, never restored from an Actions cache another run wrote
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.14
+          no-cache: true
+      # a clean install from the lockfile, and no dependency install scripts
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Which package
+        id: pkg
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          name="${TAG%@*}"
+          case "$name" in
+            ionblink-js) dir=packages/browser ;;
+            ionblink-react) dir=packages/react ;;
+            ionblink-react-native) dir=packages/react-native ;;
+            *) echo "unknown package in tag $TAG"; exit 1 ;;
+          esac
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+      - name: The tag is the version, and on main
+        env:
+          TAG: ${{ github.ref_name }}
+          DIR: ${{ steps.pkg.outputs.dir }}
+        run: |
+          test "$GITHUB_REF_TYPE" = tag
+          test "$(node -p "require('./$DIR/package.json').name + '@' + require('./$DIR/package.json').version")" = "$TAG"
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - run: bun run typecheck
+      - run: bun run test
+      - run: bun run build
+      - run: bun run size
+      - name: Pack
+        env:
+          DIR: ${{ steps.pkg.outputs.dir }}
+        run: mkdir -p "$RUNNER_TEMP/package" && cd "$DIR" && bun pm pack --ignore-scripts --destination "$RUNNER_TEMP/package"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: ${{ runner.temp }}/package/*.tgz
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # the `npm` environment (release tags only) is npm's trusted publisher for each package
+    environment: npm
+    permissions:
+      id-token: write # npm trusted publishing (OIDC) and provenance
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: ${{ runner.temp }}/package
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: One tarball, and it is the tag's package and version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          test "$(find "$RUNNER_TEMP/package" -name '*.tgz' | wc -l)" -eq 1
+          tgz="$(find "$RUNNER_TEMP/package" -name '*.tgz')"
+          test "$(tar -xOzf "$tgz" package/package.json | node -p "const p = JSON.parse(require('fs').readFileSync(0, 'utf8')); p.name + '@' + p.version")" = "$TAG"
+      - name: Publish
+        run: |
+          npm install -g npm@12.2.0
+          npm publish "$(find "$RUNNER_TEMP/package" -name '*.tgz')" --access public --provenance --ignore-scripts

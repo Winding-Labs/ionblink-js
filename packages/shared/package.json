@@ -1,0 +1,16 @@
+{
+  "name": "ionblink-shared",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Code every IonBlink SDK shares: the wire protocol and the pure helpers. Not published: `bun run sync` copies it into each SDK.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "typescript": "7.0.2"
+  }
+}

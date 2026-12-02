@@ -1,0 +1,4 @@
+# Supply-chain cooldown: bun install/add/update never picks a release younger than 3 days (a hijacked release is
+# usually caught and pulled within that window). Take a security fix sooner with an explicit pin.
+[install]
+minimumReleaseAge = 259200

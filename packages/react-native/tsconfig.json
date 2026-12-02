@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM"],
+    "types": ["bun"],
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    // react-native and expo-router are optional peers: typecheck against the small typed subset this package uses
+    // (types/), so neither has to be installed here
+    "paths": {
+      "react-native": ["./types/react-native.d.ts"],
+      "expo-router": ["./types/expo-router.d.ts"]
+    }
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "test/**/*.ts", "scripts/**/*.ts", "types/**/*.d.ts", "build.ts"]
+}

@@ -1,0 +1,131 @@
+# Changelog: ionblink-js
+
+## 0.1.6 - Unreleased
+
+The first version published by CI (npm trusted publishing), with npm provenance; npm and the CDN serve the same bytes
+again. No change to what the SDK sends.
+
+- Consent, sampling and the remote config's guards come from `packages/shared` (`consent.ts`), shared with
+  ionblink-react-native. The core's code is the same, in a different order (same size), so it needs its own version.
+
+## 0.1.5 - 2026-12-02
+
+Capture gaps from the 2026-12-02 capture audit (what PostHog records that IonBlink didn't), all in the extras chunk
+(8,129 -> 8,187 bytes brotli, +58, inside its 8 KB budget with 5 to spare; the core changes only by the chunk's new
+name and integrity, 11,026 -> 11,022). On the CDN only (cdn.ionblink.com/sdk/0.1.5): npm goes from 0.1.2 to 0.1.6.
+
+- A choice made in a form sends `$field` with `action: "change"`: a select, checkbox or radio, from the `input` event
+  the core already forwards. It says which control (type, label, name), never what was chosen. PostHog's autocapture
+  records these; IonBlink saw only focus and blur.
+- `$vitals` carries `lcp_el`, the largest paint's element as a short selector (the same one as a click's `sel`), so a
+  slow-page fix can name what was slow. It was a number only.
+- `$signals` carries the page's `scroll_pct` and `engaged_ms`, as `$page_leave` has them. A page hidden for good
+  without a pagehide (Facebook's and Instagram's in-app browsers, a tab the phone kills) sends no `$page_leave`, so its
+  depth and engaged time were lost: on one site, 81 leaves for 140 pages.
+
+## 0.1.4 - 2026-12-02
+
+Fixes from the 2026-12-02 audit of IonBlink against PostHog and the live page. On the CDN only
+(cdn.ionblink.com/sdk/0.1.4): npm goes from 0.1.2 to 0.1.6.
+
+- Batches cut while the page is hidden carry `hidden: true` (PROTOCOL.md): mobile Safari and Chrome often hide a tab
+  and then freeze or kill it without a `pagehide`, so the server can end that session minutes later instead of after
+  30 idle minutes. What the page captures while hidden (such as an event from its own hide handler, which runs after
+  the SDK's) goes at once by beacon instead of waiting for a 5 s timer a phone may never run: one site's engagement
+  event was lost in 6 of 51 sessions that way.
+- A report-only Content-Security-Policy violation is no longer recorded as an error or warned about as a block (only
+  an enforced policy blocks anything).
+
+- PostHog's markers hide in IonBlink too: class `ph-no-capture` and `data-testid="ph-no-capture"` block an element in
+  replay (and `ph-no-capture` stops autocapture inside it); `data-ph-mask`, class `ph-mask` and class `ph-sensitive`
+  mask its text and attributes. A site with both tools used to show IonBlink controls' labels and images inside regions
+  it had hidden from PostHog only.
+- Images whose file name carries a build's content hash load in the player again: `wave.a9a981030fa052f3d366b65f41052068.webp`
+  (Expo web) and `christmas-in-london-614a30287eb2.webp` kept their path, where the scrubber took the hash for a token
+  (or `Q12345678-7daf…` for a phone number) and redacted the segment. Tokens, UUIDs and emails in image paths are
+  still redacted.
+- A full snapshot stays under ingest's 2 MB cap when a browser extension injects megabytes of inlined fonts and images:
+  in an inlined stylesheet over 1 MB, each base64 `data:` URI over 32 KB becomes `data:,`. The Readwise highlighter's
+  shadow root (3 MB of CSS) made every snapshot about 2.05 MB gzipped, on any site its user visited; one went past the
+  cap, was refused (413) and its page couldn't play. Now about 220 KB. Smaller stylesheets keep every data URI.
+
+## 0.1.3 - 2026-12-02
+
+Console and network in replays, off by default. On the CDN only (cdn.ionblink.com/sdk/0.1.3): npm goes from 0.1.2 to
+0.1.6.
+
+- When a site's owner turns them on in IonBlink (remote config `replay.console`, `replay.network`), recorded sessions
+  also carry the page's console lines (`log`, `info`, `warn`, `error`, uncaught errors, unhandled rejections) as
+  `rrweb/console@1` plugin events, and its fetch and XHR requests (method, URL without its query and fragment, status,
+  start, duration, transfer size, initiator type, phases from resource timing; never headers or bodies) as
+  `rrweb/network@1` plugin events, on the replay lane (PROTOCOL.md, "Console and network").
+- Console lines are masked like page text (values under secret-named keys starred; emails, card and phone numbers,
+  IBANs, SSNs, JWTs, API keys and long tokens scrubbed), cut to 2,000 characters, and limited to 1,000 lines a page at
+  20 a second after a burst of 100; requests to 1,000 a page. The SDK's own requests and lines are never recorded.
+- `replay: { console: false }` and `replay: { network: false }` refuse either whatever the site says;
+  `replay: { network: { keepParams: ['page'] } }` keeps named query parameters (values scrubbed).
+- The capture code is its own lazy chunk (`i-<hash>.js` on the CDN, 3.42 KB brotli; a dynamic import in the npm build),
+  loaded by the replay chunk only for a recording the site turned it on for; its name and integrity live in the replay
+  chunk. The core grows 21 bytes brotli (the two config keys; budget 10.75 -> 10.77 KB).
+- From the 2026-12-01 security review of the capture: `Authorization`, `sid`, CSRF and signature keys are starred, and a
+  credential after `Bearer`/`Basic` in a string; every string is masked raw, before it is cut or JSON-escaped; URLs in
+  a line lose their query and fragment; only plain objects and arrays are opened (a React event, Location or a store is
+  its class name, a typed array its length); the `text` mask level stars console text; a reused XHR gets its listeners
+  once; the buffer of earlier requests is read only on the landing page and only when the recording didn't wait for
+  consent; the SDK's own batches are recognised whatever the key looks like; an unhandled fetch failure still reaches
+  the page's `unhandledrejection`; a later config that turns capture off stops it on the page.
+
+## 0.1.2 - 2026-12-02
+
+Visitors who leave in the first seconds are no longer lost. Served from `cdn.ionblink.com/sdk/0.1.2` (2026-12-02); the
+first version on npm (2026-12-02). No change to the wire format or the events sent.
+
+- The page's first batch (its `$page`) goes as soon as the SDK boots instead of after the 5 s cadence, so a visit that
+  ends in a second still starts a session. A first visit's batch still waits for the config answer (the region may ask
+  for consent). Later events coalesce as before; the automation hints, read at idle, ride the next batch's context.
+- When the page is hidden, what is queued goes by `sendBeacon` at once, as on `pagehide`, instead of being compressed
+  and fetched: a phone may close a hidden tab without a `pagehide`, and a compressed request may never leave. What the
+  browser refuses goes to the offline queue, as before.
+- A beacon round sends the events batches before the replay chunks, so a replay chunk can't use up the browser's 64 KB
+  keepalive quota first.
+
+## 0.1.1 - CDN only
+
+Served from `cdn.ionblink.com` only; npm starts at 0.1.2. 0.1.0 (2026-12-01) was CDN-only too and lacks `headers()`
+and `proxy()`'s country forwarding; its URL keeps working.
+
+First public release.
+
+- `init`, `event`, `set` / `identify`, `page`, `reset`, `consent`, `mask`, `flush`, `ready`, `ids`, `state`.
+- `headers()`: the browser's ids as `x-ionblink-anon` / `x-ionblink-session` request headers, so the site's server can
+  bind the session to the person it signed in (ionblink-node `identify({ userId, ...whoFrom(req.headers) })`), which
+  IonBlink shows as verified.
+- Automatic page views (SPA navigations included), page leave with engaged time and scroll depth, clicks, rage and dead
+  clicks, field focus and form submits (never values), JS errors and unhandled rejections, web vitals, agent signals.
+- Session replay with rrweb, loaded only for recorded sessions; masking levels `inputs`, `controls` and `text`;
+  never-captured fields; PII scrubbing of text, attributes and URLs.
+- Replay masks what rrweb's own masking misses: typing in `contenteditable` editors, hidden fields' values, `<meta
+  content>`, `data-*` values, text inside a masked shadow host, and cross-origin iframe URLs (security review).
+- Consent modes `off`, `basic` (cookieless, id-free counts), `full` and `replay`; opt-in regions start in `basic`.
+- Batching, gzip, backoff with `Retry-After`, 413 splitting, `sendBeacon` on page hide, an offline queue in IndexedDB.
+- Script tag and inline snippet (`https://cdn.ionblink.com/sdk/v1.js`), npm ESM and CJS builds, a pinned CDN build
+  with Subresource Integrity (`dist/integrity.json`), and `ionblink-js/proxy` for a first-party route.
+- `ionblink-js/proxy` forwards only `GET`, `HEAD`, `POST` and `OPTIONS` and refuses bodies over 4 MB; the README no
+  longer suggests a plain rewrite, which forwards the site's cookies (security review).
+- `proxy()` forwards the visitor's country and region (`x-ib-client-country`, `x-ib-client-region`) from Cloudflare,
+  Vercel or Netlify, so IonBlink's consent rule sees the visitor's location rather than the proxy's. `clientGeo()` is
+  exported beside `clientIp()`.
+- Stays out of the page's way: `init()` defers its work to an idle moment, replay starts only after the `load` event,
+  scroll position is read in `requestAnimationFrame`, sends pause while offline. Budgets in CI: core 10.7 KB brotli (10.6 KB today); the replay controller ships in the extras chunk.
+- No cookies by default; `storage: 'cookie'` writes one first-party cookie of about 80 bytes (never the person).
+- Scrubbing (security review): every pattern runs in linear time (a crafted 80 KB string took 6.7 s), `ib_sk_` keys
+  are scrubbed, a `key=value` path segment (an OAuth token in a hash route) is redacted, a padded or upper-case secret
+  key is refused too, and a `__proto__` prop key is dropped. Core budget 10.7 -> 10.75 KB.
+- `https://cdn.ionblink.com/sdk/<version>/ionblink.min.js`, a pinned, immutable URL beside the moving `/sdk/v1.js`.
+- Third-party notices: `THIRD-PARTY-NOTICES.txt` (rrweb and base64-arraybuffer, MIT, bundled in the CDN replay
+  chunk) ships in the package and beside the chunk as `dist/r-<hash>.js.LICENSE.txt`.
+- Clear console errors for a malformed key, a secret key in a page (the SDK refuses to start), a Content-Security-Policy
+  block, and refused events (401, 403).
+- Consent (security review): through a first-party proxy the timezone guess stays a floor (the server sees the
+  proxy's IP, not the visitor's); Global Privacy Control turns replay off unless `consent()` grants it; `off` sends
+  nothing, not even the config request.
