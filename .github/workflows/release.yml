@@ -98,5 +98,7 @@ jobs:
           test "$(tar -xOzf "$tgz" package/package.json | node -p "const p = JSON.parse(require('fs').readFileSync(0, 'utf8')); p.name + '@' + p.version")" = "$TAG"
       - name: Publish
         run: |
-          npm install -g npm@12.2.0
+          # Node 24's own npm (11.19 on the runner): trusted publishing needs 11.5.1 or later, so nothing is installed
+          # in the job that holds the OIDC token
+          node -e 'const [a,b,c]=process.argv[1].split(".").map(Number);process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)' "$(npm --version)"
           npm publish "$(find "$RUNNER_TEMP/package" -name '*.tgz')" --access public --provenance --ignore-scripts
