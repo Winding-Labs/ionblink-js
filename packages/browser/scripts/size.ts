@@ -9,11 +9,15 @@
 //                                    10.77 -> 10.67 when the core began to be measured with its chunk hashes zeroed
 //                                    (below): they cost ~110 bytes as built, so it's the same limit for our code, with
 //                                    ~10 bytes for the minifier's renaming
-//   extras chunk          ≤ 8 KB     signals, autocapture, vitals, offline queue, the replay controller; fetched at boot (idle)
-//   replay chunk          ≤ 23.1 KB  rrweb's recorder; only when a session is recorded, after the load event, at idle;
+//   extras chunk          ≤ 8.02 KB  signals, autocapture, vitals, offline queue, the replay controller; fetched at boot (idle);
+//                                    8 -> 8.02 for OpenAI, Anthropic and GitHub user keys (`sk-proj-`, `sk-ant-`, `ghu_`) in the
+//                                    shared scrubber's KEYS: 8,187 -> 8,207 bytes
+//   replay chunk          ≤ 23.25 KB rrweb's recorder; only when a session is recorded, after the load event, at idle;
 //                                    23 -> 23.1 for the 2026-12-02 replay audit's three mask.ts fixes (PostHog's markers,
 //                                    hashed image names, big data: URIs out of a huge inlined stylesheet): 23,414 ->
-//                                    ~23,560 bytes together, 10 past 23 KB
+//                                    ~23,560 bytes together, 10 past 23 KB; 23.1 -> 23.25 for `replay.publicImages`
+//                                    (same-origin path patterns, the image-only and mask-aware gate, the id-segment test):
+//                                    23,560 -> 23,795
 //   inspector chunk       ≤ 4 KB     console and network capture; loaded by the replay chunk only for a recording the site
 //                                    turned it on for
 //   snippet               ≤ 0.3 KB   inline
@@ -76,8 +80,8 @@ const core = (): string =>
     .replace(/(sha\d+-)([A-Za-z0-9+/]+=*)/g, (_, a: string, h: string) => a + 'A'.repeat(h.length))
 const rows: [string, number, number, number][] = [
   ['core (dist/v1.js, hashes zeroed)', br(core()), gz(core()), 10.67 * 1024],
-  [`extras chunk (dist/${xf})`, br(file(xf)), gz(file(xf)), 8 * 1024],
-  [`replay chunk (dist/${rf})`, br(file(rf)), gz(file(rf)), 23.1 * 1024],
+  [`extras chunk (dist/${xf})`, br(file(xf)), gz(file(xf)), 8.02 * 1024],
+  [`replay chunk (dist/${rf})`, br(file(rf)), gz(file(rf)), 23.25 * 1024],
   [`inspector chunk (dist/${inf})`, br(file(inf)), gz(file(inf)), 4 * 1024],
   ['snippet (dist/snippet.min.js)', br(file('snippet.min.js')), gz(file('snippet.min.js')), 0.3 * 1024],
   ['npm initial (consumer bundle)', npmInitial, npmInitialGz, Math.round(11.1 * 1024)], // 11.00 -> 11.10 for headers() (verified identities, 2026-12-01)

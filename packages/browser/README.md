@@ -99,7 +99,7 @@ Route changes are page views on their own. Add the `/ib` route with `ionblinkRou
 Options: `apiHost`, `mode` (the most this site captures, default `replay`), `requireConsent`, `mask`, `storage`
 (`local` default, `cookie` with `cookieDomain` for subdomains, `memory`), `pages`, `autocapture` (or per family:
 `clicks`, `forms`, `errors`, `vitals`, `signals`), `replay: { sample, maskSelectors, blockSelectors, blockPaths,
-console, network }`, `keepQuery`, `app: { version, build }`, `debug`, `beforeSend`. See `src/types.ts`.
+publicImages, console, network }`, `keepQuery`, `app: { version, build }`, `debug`, `beforeSend`. See `src/types.ts`.
 
 **Console and network in replays.** When a site's owner turns them on in IonBlink (Settings, Sites), recorded sessions
 also carry the page's console lines (`log`, `info`, `warn`, `error`, uncaught errors and unhandled rejections) and its
@@ -172,6 +172,14 @@ can carry out the withdrawal. The choice is kept for 6 months.
   `color-scheme`, a cross-origin iframe's URL is masked like a link, and inline handlers, `nonce` and `srcdoc` are
   dropped.
 - `blob:` and `data:` images and file inputs are always blocked in replay.
+- Image URLs: a path segment holding an email, a long token or id, a phone or card number is replaced by `:redacted`
+  (a built asset's hashed name stays), so such an image doesn't show in the player. For images anyone may open whose
+  names are ids (a map place's photos, a CMS's uploads), list their paths on your origin:
+  `replay: { publicImages: ['/media/places/**'] }` (`*` is one segment, `**` any depth). In an `<img>` src or a srcset
+  there, segments of letters, digits, `_` and `-` keep their ids; an API key or 9 digits in one is still redacted, any
+  other segment is treated as usual, and query values are scrubbed. Not at the `text` level or inside masked regions;
+  only your page's code can set it (remote config can't). Don't list private files: an id in the path is how they're
+  reached.
 
 ## First-party proxy
 

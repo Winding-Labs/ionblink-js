@@ -1,6 +1,6 @@
 // Masking never leaks a password, an email or a card number: not in autocapture, not in replay, not even a length.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { isSensitive, labelFor, looksSensitive, maskAttrsFn, maskInputFn, maskTextFn, replayOptions, SENSITIVE, textFor } from '../src/mask'
+import { isSensitive, labelFor, looksSensitive, maskAttrsFn, maskInputFn, maskTextFn, publicPaths, replayOptions, SENSITIVE, textFor } from '../src/mask'
 import { SENSITIVE_CASES } from './cases'
 import { createAuto } from '../src/auto'
 import { start as startReplay } from '../src/replay'
@@ -141,6 +141,58 @@ describe('sensitive fields', () => {
     expect(at('inputs', 'fr', { rr_src: 'https://docs.example.org/sign/abc?token=Qw9secretSIGN', nonce: 'n0nce', srcdoc: '<p>Jane</p>' })).toEqual({
       rr_src: 'https://docs.example.org/sign/abc?token=*',
     })
+  })
+
+  test('images under a path the page marked public keep their ids; PII in them is still redacted', () => {
+    // production 2026-12-02: Highlights' place photos (/media/places/places/<place id>/photos/<photo ref>) were
+    // ':redacted' in every replay, so its trip pages played with empty photo cards; PostHog showed them
+    document.body.innerHTML =
+      '<img id="i"><picture><source id="s"></picture><iframe id="f"></iframe><video id="v"></video><div data-ib-mask><img id="m"></div><div class="secret"><img id="x"></div>'
+    const pub = publicPaths(['/media/places/**', '/pub/*/a.png', 'https://x.com/media/**', 'no-slash', 42], 'https://highlights.ai')
+    const at = (id: string, v: string, o: { p?: typeof pub; level?: 'controls' | 'text'; extra?: string } = {}) => {
+      const a: Record<string, unknown> = { src: v, srcset: `${v} 330w` }
+      maskAttrsFn(o.level || 'controls', o.extra || '', 'p' in o ? o.p : pub)(a, document.getElementById(id), false)
+      return a
+    }
+    const src = (v: string) => at('i', v).src
+    const photo = 'https://highlights.ai/media/places/places/ChIJ3biyIABbwokRfKaHDvAE6q0/photos/AV-0GLdOHBJODe1YIMOnrtRNpHasxzMTHN44rTjE47DFIriS-TPPM4PzoAfigSR91?w=330'
+    const red = 'https://highlights.ai/media/places/places/:redacted/photos/:redacted?w=330'
+    expect(at('i', photo)).toEqual({ src: photo, srcset: `${photo} 330w` })
+    expect(at('s', photo).srcset).toBe(`${photo} 330w`) // a <picture> source
+    // without the option, on another origin, in a frame or a video, in a masked region or at the `text` level: redacted
+    expect(at('i', photo, { p: undefined }).src).toBe(red)
+    expect(src(photo.replace('highlights.ai', 'evil.example'))).toBe(red.replace('highlights.ai', 'evil.example'))
+    expect(at('f', photo).src).toBe(red)
+    expect(at('v', photo).src).toBe(red)
+    expect(at('m', photo).src).toBe(red)
+    expect(at('x', photo, { extra: ',.secret' }).src).toBe(red)
+    expect(at('i', photo, { level: 'text' }).src).toBe(red)
+    // `*` is one segment, `**` any depth; the page's own origin only (a full URL is ignored)
+    const H = 'https://highlights.ai/'
+    expect(src(H + 'pub/AV0GLdOHBJODe1YIMOnrtRNpHasxzMTH/a.png')).toBe(H + 'pub/AV0GLdOHBJODe1YIMOnrtRNpHasxzMTH/a.png')
+    expect(src(H + 'pub/q/AV0GLdOHBJODe1YIMOnrtRNpHasxzMTH/a.png')).toBe(H + 'pub/q/:redacted/a.png')
+    expect(src('https://x.com/media/AV0GLdOHBJODe1YIMOnrtRNpHasxzMTH/a.png')).toBe('https://x.com/media/:redacted/a.png')
+    // inside a public path: emails, keys, JWTs, phone numbers (alone or in an id), escapes and key=value are redacted
+    const P = 'https://highlights.ai/media/places/'
+    for (const x of [
+      'jane.doe@example.com',
+      'AKIA0000EXAMPLE0000',
+      'sk_live_0000-0000-0000-0000-0000-0000',
+      'sk-proj-0000-0000-0000-0000-0000-0000',
+      'user_sk-ant-0000-0000-0000-0000-0000',
+      'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U',
+      '415-555-0134',
+      'user_4155550134_AV0GLdOHBJODe1YIMOnrtRNpHasxzMTH',
+      'token:Qw9secretSIGNATUREvalue1234567890ab',
+      'a%3BQw9secretSIGNATUREvalue1234567890ab',
+      'access_token=Qw9secretSIGNATUREvalue1234567890ab',
+    ])
+      expect(src(P + x + '/a.png')).toBe(P + ':redacted/a.png')
+    expect(src(P + 'AV0GLdOHBJODe1YIMOnrtRNpHasxzMTH/a.png?sig=Qw9secretSIGNATUREvalue1234567890ab')).toBe(
+      P + 'AV0GLdOHBJODe1YIMOnrtRNpHasxzMTH/a.png?sig=' + '*'.repeat('Qw9secretSIGNATUREvalue1234567890ab'.length),
+    )
+    expect(publicPaths(['no-slash', 'https://a.com/*', '/*'.repeat(101)], 'https://a.com')).toBeUndefined()
+    expect(publicPaths('/media/*', 'https://a.com')).toBeUndefined()
   })
 
   test("a built asset's hashed name loads in the player; tokens, UUIDs and emails in image paths are still redacted", () => {
