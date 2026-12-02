@@ -1,5 +1,13 @@
 # Changelog: ionblink-js
 
+## Unreleased
+
+- A sign-in as another person mid-page (`identify()` or `set()` with a different id) starts a new session, and now
+  starts the recorder again so that session opens with its own full snapshot, as `reset()` and an idle rotation
+  already did. Before, rrweb's snapshot stayed with the ended session and the new one held changes only, so none of it
+  could play (seen in production on IonCipher, 2026-12-02: 2,215 changes with no page to apply them to). Found by the
+  2026-12-02 comparison of IonBlink's replays with PostHog's.
+
 ## 0.1.6 - Unreleased
 
 The first version published by CI (npm trusted publishing), with npm provenance; npm and the CDN serve the same bytes

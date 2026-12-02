@@ -616,4 +616,22 @@ describe('replay controller (in the extras chunk)', () => {
     expect(r.api!.level).toBe('text')
     expect(ib.state()).toMatchObject({ mask: 'text', replay: { on: true } })
   })
+
+  test('another person starts a new session, and the recorder starts again so that session has its own snapshot', async () => {
+    // production 2026-12-02: a sign-in as another account mid-page left the new session with incrementals only, so
+    // nothing of it could play (rrweb's full snapshot had gone to the ended session)
+    config = { region_requires_consent: false, replay: { sample: 1 }, kill: false }
+    const { r, load } = recorder()
+    const ib = make({}, undefined, load)
+    await tick(40)
+    ib.identify('user_a') // the first person keeps the session; the mask moves to controls, which restarts it
+    await tick(40)
+    const first = ib.ids()!.session
+    expect([r.stops, r.loads]).toEqual([1, 2])
+    ib.identify('user_b') // same level, new session
+    await tick(40)
+    expect(ib.ids()!.session).not.toBe(first)
+    expect([r.stops, r.loads]).toEqual([2, 3])
+    expect(ib.state().replay.on).toBe(true)
+  })
 })

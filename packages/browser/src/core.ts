@@ -828,18 +828,21 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
       if (!person || typeof person !== 'object') return
       const traits = (cleanProps(person, false) || {}) as Person
       const before = level()
+      let renewed = false
       if (session && typeof traits.id === 'string' && traits.id) {
         const cur = session.peek().p
         if (cur && cur !== traits.id) {
           cutEvents()
           session.reset()
           ctxDirty = true
+          renewed = true
         } else cutEvents()
         session.setPerson(traits.id.slice(0, 200))
         ctxDirty = true
       }
       capture('$set', traits)
-      if (level() !== before) restartReplay()
+      // a new session needs its own full snapshot, as reset() and rotation give it: rrweb's went to the ended session
+      if (level() !== before || (renewed && replay.on)) restartReplay()
     }) as IonBlink['set'],
     identify: (id, traits) => ib.set({ ...(traits || {}), id } as Person),
     page: guard('page', (path?: string, props?: Props) => {
