@@ -223,6 +223,34 @@ describe('transport', () => {
     expect(h.beacons.map((x) => JSON.parse(x.body).batch)).toEqual([e1.batch, e2.batch, r1.batch, r2.batch])
   })
 
+  test('a big chunk sent as a plain fetch (it dies with the page) also waits in the offline queue until it is through', async () => {
+    const stored: Record<string, StoredItem> = {}
+    const store: QueueStore = { put: (id, r) => (stored[id] = r), del: (id) => delete stored[id], all: async () => Object.values(stored), clear: () => {} }
+    const answers: (() => void)[] = []
+    const keepalive: boolean[] = []
+    const h = harness({
+      store,
+      gzip: null, // as sent: the size decides keepalive
+      maxBody: 2 * 1024 * 1024,
+      send: (_url, body, keep) => {
+        keepalive.push(keep)
+        return new Promise<Res>((r) => answers.push(() => r({ status: 202 })))
+      },
+    })
+    const snapshot = { ...batch(), lane: 'replay', mode: 'replay', replay: [{ type: 2, data: { pad: 'x'.repeat(70_000) }, timestamp: 1 }] } as unknown as Outgoing
+    const small = batch(1, 100)
+    h.t.enqueue(snapshot)
+    h.t.enqueue(small)
+    await h.settle()
+    expect(keepalive).toEqual([false, true])
+    h.t.beaconAll()
+    expect(h.beacons.length).toBe(0) // both are on the wire
+    expect(Object.keys(stored)).toEqual([snapshot.batch]) // the plain fetch would die with the page
+    for (const a of answers) a()
+    await h.settle()
+    expect(Object.keys(stored)).toEqual([]) // it got through after all: nothing to send again
+  })
+
   test('held transports send nothing until released', async () => {
     const h = harness()
     h.t.hold(true)

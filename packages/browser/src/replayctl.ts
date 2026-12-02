@@ -1,7 +1,7 @@
 // The replay controller: the gate (mode, kill switch, remote config, sampling, blocked paths, the page budget), loading
-// the replay chunk after the load event at idle, starting and stopping the recorder. It ships in the extras chunk, not
-// the core: replay never starts before the load event, and the extras chunk loads at boot, so the core stays small
-// and replay starts no later. The core keeps the replay state (it goes into every batch's context) and calls in here
+// the replay chunk after the load event (or LOAD_WAIT_MS into the page) at idle, starting and stopping the recorder. It
+// ships in the extras chunk, not the core: replay doesn't start while the page loads, and the extras chunk loads at
+// boot, so the core stays small and replay starts no later. The core keeps the replay state (it goes into every batch's context) and calls in here
 // through XHandle.replay. Until the extras chunk arrives replay is off, so stopping needs nothing from here.
 
 import type { RemoteConfig, ReplayOffReason } from './protocol'
@@ -12,10 +12,19 @@ const arr = (v: unknown): string[] => (Array.isArray(v) ? v : [])
 
 const glob = (g: string): RegExp => new RegExp('^' + g.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$')
 
-/** After the page's load event: replay never competes with the page for the network or the main thread. */
+/** How far into the page (since navigation) replay waits for the load event at most. A page whose load event comes
+ *  late (a hero video, a slow image, a request that hangs) recorded nobody who left before it: about half of the visits
+ *  with no recording (2026-12-02). */
+const LOAD_WAIT_MS = 3000
+
+/** After the page's load event, or LOAD_WAIT_MS into the page at most: replay doesn't compete with a page loading at a
+ *  normal pace, and a slow one still records. */
 const afterLoad = (fn: () => void): void => {
-  if (document.readyState === 'complete') fn()
-  else addEventListener('load', fn, { once: true })
+  if (document.readyState === 'complete') return fn()
+  let n = 0
+  const once = (): unknown => n++ || fn()
+  addEventListener('load', once)
+  setTimeout(once, LOAD_WAIT_MS - performance.now()) // past it already: at once
 }
 
 export function createReplay(api: XApi): ReplayHost {

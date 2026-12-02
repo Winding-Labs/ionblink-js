@@ -183,7 +183,11 @@ export function createTransport(d: TransportDeps): Transport {
         return
       }
       it.sent = true
-      res = await d.send(d.url(it.b, gz), body, size < 60000)
+      // a keepalive fetch outlives the page; a plain one (a big full snapshot) dies with it, so it also waits in the
+      // offline queue until it's through: the site's next page load sends it again (ingest keeps one copy per batch id)
+      const keep = size < 60000 // browsers allow 64 KB of keepalive bodies in flight per page
+      if (!keep) store(it)
+      res = await d.send(d.url(it.b, gz), body, keep)
     } catch (e) {
       res = { status: 0 } // a network failure is retried; not an SDK error
     }
@@ -256,7 +260,7 @@ export function createTransport(d: TransportDeps): Transport {
       // it up before the events batches (stable sort: each lane keeps its order)
       const late = (it: Item): number => +(it.b.lane !== 'events')
       for (const it of q.slice().sort((a, b) => late(a) - late(b))) {
-        if (it.sent) continue // a keepalive fetch already carries it
+        if (it.sent) continue // a fetch already carries it (a plain one is in the offline queue too)
         it.b.sent_at = d.now()
         const json = JSON.stringify(it.b)
         if (json.length <= maxBody && d.beacon(d.url(it.b, false), json)) {
