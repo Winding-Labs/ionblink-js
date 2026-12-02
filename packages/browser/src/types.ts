@@ -45,6 +45,11 @@ export interface InitOptions {
     blockSelectors?: string[]
     /** Path globs where replay never records ('/settings/billing*'). */
     blockPaths?: string[]
+    /** Path globs of images that are public, on any host ('/media/places/*'). Their paths keep long ids and tokens in
+     *  replay, so a photo named by an id (a map place's, an upload's) still shows in the player; emails, keys, JWTs,
+     *  card and phone numbers in them are still redacted, and query values are scrubbed as always. Only for images
+     *  anyone may open: a private file's id in its path is how it's reached. */
+    publicImages?: string[]
     /** Console lines in recorded sessions (log, info, warn, error, uncaught errors, unhandled rejections), masked and
      *  cut to 2,000 characters a line. Off unless the site turns it on in IonBlink (Settings, Sites); `false` keeps it
      *  off whatever the site says. */
