@@ -1,6 +1,6 @@
 # Changelog: ionblink-js
 
-## Unreleased
+## 0.1.8 - 2026-12-02
 
 - Masking stays at `inputs` after `identify()` or `set()`: input values are hidden and page text stays readable, signed
   in or out, as PostHog does by default. Before, signing in raised it to `controls`, starring every word except
