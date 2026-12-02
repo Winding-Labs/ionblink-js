@@ -5,7 +5,7 @@
 // it loads the inspector chunk (inspect.ts), whose plugin events join the same chunks, and stops it with the recorder.
 
 import { record } from '@rrweb/record'
-import type { ReplayOffReason, RrwebEvent } from './protocol'
+import { LIMITS, type ReplayOffReason, type RrwebEvent } from './protocol'
 import type { InspectHandle, InspectStart, ReplayApi, ReplayHandle } from './types'
 import { maskAttrsFn, publicPaths, replayOptions, validSelectors } from './mask'
 import { maskUrl, scrub, seg } from './scrub'
@@ -18,6 +18,11 @@ const CHUNK = 200 * 1024
 const PAGE_MAX = 20 * 1024 * 1024
 let total = 0
 const CRAWLER = /bot\b|crawl|spider|slurp|facebookexternalhit|embedly|lighthouse|pagespeed/i
+/** rrweb's incremental sources for what the visitor does: a click or tap (2) and typing (5). The chunk holding one goes
+ *  within SOON ms, as PostHog's recorder sends every 2 s, instead of the lane's 10 s: a tab that ends without a hide
+ *  or pagehide (an app killed, a browser closed by a script or a crash) still has its last click. */
+const ACTS = [2, 5]
+const SOON = 2000
 /** ≈ 50 ms for the full snapshot on a mid-range device. */
 const MAX_ELEMENTS = 15000
 
@@ -69,6 +74,7 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
   let buf: RrwebEvent[] = []
   let bytes = 0
   let timer: ReturnType<typeof setTimeout> | 0 = 0
+  let due = 0
   let live = true
 
   function flush(): void {
@@ -102,14 +108,28 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
     bytes += est
     total += est
     if (bytes >= CHUNK) flush()
-    else if (!timer)
-      timer = setTimeout(() => {
-        try {
-          flush()
-        } catch (e) {
-          api.report('replay.flush', e)
-        }
-      }, api.every())
+    else {
+      // a click, tap or typing goes soon, unless ingest asked the SDK to send less (flush_s raised the interval)
+      const every = api.every()
+      arm(ev.type === 3 && d && ACTS.indexOf((d as { source?: number }).source as number) >= 0 && every <= LIMITS.replayFlushMs ? SOON : every)
+    }
+  }
+
+  /** Flush within `ms`, or sooner when already due sooner. */
+  function arm(ms: number): void {
+    const at = Date.now() + ms
+    if (timer) {
+      if (due <= at) return
+      clearTimeout(timer)
+    }
+    due = at
+    timer = setTimeout(() => {
+      try {
+        flush()
+      } catch (e) {
+        api.report('replay.flush', e)
+      }
+    }, ms)
   }
 
   const stop = record({

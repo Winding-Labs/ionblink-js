@@ -14,12 +14,14 @@
 //                                    8 -> 8.02 for OpenAI, Anthropic and GitHub user keys (`sk-proj-`, `sk-ant-`, `ghu_`) in the
 //                                    shared scrubber's KEYS: 8,187 -> 8,207 bytes; 8.02 -> 8.04 for replay starting by
 //                                    3 s into a page whose load event is late (0.1.9: ~+10 bytes)
-//   replay chunk          ≤ 23.25 KB rrweb's recorder; only when a session is recorded, after the load event (3 s at most), at idle;
+//   replay chunk          ≤ 23.6 KB rrweb's recorder; only when a session is recorded, after the load event (3 s at most), at idle;
 //                                    23 -> 23.1 for the 2026-12-02 replay audit's three mask.ts fixes (PostHog's markers,
 //                                    hashed image names, big data: URIs out of a huge inlined stylesheet): 23,414 ->
 //                                    ~23,560 bytes together, 10 past 23 KB; 23.1 -> 23.25 for `replay.publicImages`
 //                                    (same-origin path patterns, the image-only and mask-aware gate, the id-segment test):
-//                                    23,560 -> 23,795
+//                                    23,560 -> 23,795; 23.25 -> 23.6 for the 2026-12-02 PostHog comparison: a <style>'s own
+//                                    text when CSSOM wrote a var() shorthand back empty (css.ts), and a chunk within 2 s
+//                                    of a click or typing: 23,795 -> 24,086
 //   inspector chunk       ≤ 4 KB     console and network capture; loaded by the replay chunk only for a recording the site
 //                                    turned it on for
 //   snippet               ≤ 0.3 KB   inline
@@ -83,7 +85,7 @@ const core = (): string =>
 const rows: [string, number, number, number][] = [
   ['core (dist/v1.js, hashes zeroed)', br(core()), gz(core()), 10.69 * 1024],
   [`extras chunk (dist/${xf})`, br(file(xf)), gz(file(xf)), 8.04 * 1024],
-  [`replay chunk (dist/${rf})`, br(file(rf)), gz(file(rf)), 23.25 * 1024],
+  [`replay chunk (dist/${rf})`, br(file(rf)), gz(file(rf)), 23.6 * 1024],
   [`inspector chunk (dist/${inf})`, br(file(inf)), gz(file(inf)), 4 * 1024],
   ['snippet (dist/snippet.min.js)', br(file('snippet.min.js')), gz(file('snippet.min.js')), 0.3 * 1024],
   ['npm initial (consumer bundle)', npmInitial, npmInitialGz, Math.round(11.12 * 1024)], // 11.00 -> 11.10 for headers() (verified identities, 2026-12-01); 11.12: 0.1.9 offline queue for big chunks

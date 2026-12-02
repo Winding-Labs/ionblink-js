@@ -3,6 +3,7 @@
 
 import type { MaskLevel } from './protocol'
 import { closest } from './dom'
+import { styleText } from './css'
 import { KEYS, maskUrl, scrub, seg } from './scrub'
 
 export { closest }
@@ -241,7 +242,8 @@ export function maskAttrsFn(level: MaskLevel, extraMask: string, pub?: (u: URL) 
       if (typeof v !== 'string' || !v) continue // a removal, a style diff, or empty
       const n = k.toLowerCase()
       if (n === '_csstext') {
-        if (v.length > 1e6) a[k] = v.replace(BIG_DATA, 'data:,')
+        const css = styleText(el, v) || v // a <style>'s own text when CSSOM wrote a var() shorthand back empty (css.ts)
+        a[k] = css.length > 1e6 ? css.replace(BIG_DATA, 'data:,') : css
       } else if (DROP_ATTR.test(n)) {
         if (mut) a[k] = null
         else delete a[k]
