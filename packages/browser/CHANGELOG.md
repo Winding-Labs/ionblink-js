@@ -1,5 +1,13 @@
 # Changelog: ionblink-js
 
+## 0.1.9 - 2026-12-02
+
+- Replay starts at the page's load event or 3 s into the page, whichever comes first. A page whose load event came late
+  (a hero video, a slow image, a request that hangs) recorded nobody who left before it.
+- A request over 60 KB (a heavy page's full snapshot) goes as a plain fetch, which dies with the page. It now also waits
+  in the offline queue until it is through, so a visitor who leaves right after the recording starts still has it: the
+  site's next page load sends it again (ingest keeps one copy per batch id).
+
 ## 0.1.8 - 2026-12-02
 
 - Masking stays at `inputs` after `identify()` or `set()`: input values are hidden and page text stays readable, signed
