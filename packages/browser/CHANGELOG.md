@@ -7,11 +7,15 @@
   already did. Before, rrweb's snapshot stayed with the ended session and the new one held changes only, so none of it
   could play (seen in production on IonCipher, 2026-12-02: 2,215 changes with no page to apply them to). Found by the
   2026-12-02 comparison of IonBlink's replays with PostHog's.
-- `replay.publicImages`: path globs of public images whose names are ids. A long id or token in an image path was
-  always `:redacted`, so Highlights' place photos (`/media/places/places/<place id>/photos/<photo ref>`) were empty
-  cards in every replay while PostHog showed them (2026-12-02 comparison: 59 of 321 image URLs across 23 recordings).
-  Off unless the page's code lists paths; emails, keys, JWTs, card and phone numbers stay redacted there and query
-  values are scrubbed as always. Replay chunk 23,560 -> 23,779 bytes brotli (budget 23.1 -> 23.25 KB).
+- `replay.publicImages`: path patterns (`'/media/places/**'`, the page's own origin) of public images whose names are
+  ids. A long id or token in an image path was always `:redacted`, so Highlights' place photos
+  (`/media/places/places/<place id>/photos/<photo ref>`) were empty cards in every replay while PostHog showed them
+  (2026-12-02 comparison: 59 of 321 image URLs across 23 recordings). In an `<img>` src or a srcset there, a segment of
+  letters, digits, `_` and `-` keeps its id unless it holds an API key or 9 digits; any other segment, query values,
+  the `text` level and masked regions are as before. Page code only. Replay chunk 23,560 -> 23,795 bytes brotli
+  (budget 23.1 -> 23.25 KB).
+- The scrubber stars OpenAI (`sk-proj-`), Anthropic (`sk-ant-`) and GitHub user (`ghu_`) keys too, in every event and
+  replay. Extras chunk 8,187 -> 8,207 bytes brotli (budget 8 -> 8.02 KB).
 
 ## 0.1.6 - Unreleased
 

@@ -3,7 +3,7 @@
 
 import type { MaskLevel } from './protocol'
 import { closest } from './dom'
-import { maskUrl, scrub, seg } from './scrub'
+import { KEYS, maskUrl, scrub, seg } from './scrub'
 
 export { closest }
 
@@ -164,39 +164,31 @@ function assetSeg(x: string): string {
   return m && /[g-z]/i.test(m[1]!) && scrub(m[1]!) === m[1] ? x : seg(x)
 }
 
-/** A path segment of an image the site marked public (`replay.publicImages`): long ids and tokens stay (a place's
- *  photo, `/places/ChIJ…/photos/AV-0GL…`), while an email, a `key=value`, a JWT, an API key, a card or phone number
- *  or a bare long number is still redacted. */
+/** A path segment of an image the site marked public (`replay.publicImages`): kept when it is only letters, digits,
+ *  `_` and `-` (a place's photo, `/places/ChIJ…/photos/AV-0GL…`), with no API key (scrub.ts KEYS, anywhere in it) and
+ *  no 9 digits once `-` and `_` are dropped (a phone, card, SSN or IBAN, alone or inside an id). Those characters
+ *  can't hold an email or a JWT. Any other segment (a file name, an escape) is treated as on any image. */
 function publicSeg(x: string): string {
-  let d: string
-  try {
-    d = decodeURIComponent(x)
-  } catch (e) {
-    return ':redacted'
-  }
-  // scrub stars long tokens last: kept when they are all it changed (a long API key reads as one, so keys go first)
-  const tokensOnly = d.replace(/[\w-]{32,}/g, (m) => (/\d/.test(m) && /[A-Za-z]/.test(m) ? stars(m) : m))
-  return d.indexOf('@') >= 0 || d.indexOf('=') >= 0 || /^\d{9,}$/.test(d) || KEY.test(d) || scrub(d) !== tokensOnly ? ':redacted' : x
+  return /^[\w-]+$/.test(x) ? (/\d{9}/.test(x.replace(/[-_]/g, '')) || new RegExp(KEYS.source.slice(2)).test(x) ? ':redacted' : x) : assetSeg(x)
 }
 
-/** API key prefixes (scrub.ts KEYS), checked on their own in public image paths: a long key also reads as a token. */
-const KEY = /(?:sk|rk|pk)_(?:live|test)_|ib_sk_|gh[opsu]_|github_pat_|xox[abpr]-|AKIA|AIza|ya29\./
-
-/** `replay.publicImages` as a test of an image URL's path: path globs ('/media/*'), at most 20, from the page's own
- *  code only (remote config can't loosen masking). Undefined when there are none. */
-export function publicPaths(list: unknown): ((path: string) => boolean) | undefined {
+/** `replay.publicImages` as a test of an image URL: at most 20 path patterns from the page's own code (remote config
+ *  can't loosen masking), on the page's own origin only. `*` is one path segment, `**` any depth. Undefined when there
+ *  are none. */
+export function publicPaths(list: unknown, origin: string): ((u: URL) => boolean) | undefined {
   if (!Array.isArray(list)) return undefined
   const res: RegExp[] = []
-  for (const g of list.slice(0, 20))
-    if (typeof g === 'string' && g.charAt(0) === '/' && g.length <= 200)
-      res.push(new RegExp('^' + g.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$'))
-  return res.length ? (p) => res.some((r) => r.test(p)) : undefined
+  for (const g of list.slice(0, 20)) {
+    if (typeof g == 'string' && g[0] == '/' && g.length <= 200)
+      res.push(new RegExp('^' + (origin + g).replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*\*?/g, (m) => (m[1] ? '.*' : '[^/]*')) + '$'))
+  }
+  return res.length ? (u) => res.some((r) => r.test(u.origin + u.pathname)) : undefined
 }
 
 /** A resource URL (img src): unchanged unless it carries PII; then the path is redacted segment by segment (a built
- *  asset's name kept) and each query value scrubbed, so most images still load in the player. `pub` says whether a
- *  path is one the site marked public (`replay.publicImages`): there long ids stay in the path. */
-export function scrubUrl(href: string, pub?: (path: string) => boolean): string {
+ *  asset's name kept) and each query value scrubbed, so most images still load in the player. `pub` says whether the
+ *  URL is one the site marked public (`replay.publicImages`): there long ids stay in the path. */
+export function scrubUrl(href: string, pub?: (u: URL) => boolean): string {
   if (scrub(href) === href) return href
   try {
     const u = new URL(href, location.href)
@@ -204,7 +196,7 @@ export function scrubUrl(href: string, pub?: (path: string) => boolean): string 
     u.searchParams.forEach((v, k) => {
       q += (q ? '&' : '?') + encodeURIComponent(k) + '=' + encodeURIComponent(scrub(v))
     })
-    return u.origin + u.pathname.split('/').map(pub && pub(u.pathname) ? publicSeg : assetSeg).join('/') + q
+    return u.origin + u.pathname.split('/').map(pub && pub(u) ? publicSeg : assetSeg).join('/') + q
   } catch (e) {
     return scrub(href) // not a URL: scrub it as text
   }
@@ -236,10 +228,13 @@ const field = (el: Element | null): boolean =>
  *  URLs, resource URLs scrubbed, field values masked like inputs (rrweb's maskAllInputs skips type=hidden), meta
  *  content masked (CSRF tokens, keys), data-* and label-like text masked like text nodes. `el` is the live element
  *  when rrweb's mirror has it; `mut` marks an attribute mutation, where null means "removed". */
-export function maskAttrsFn(level: MaskLevel, extraMask: string, pub?: (path: string) => boolean): (a: Record<string, unknown>, el: Element | null, mut: boolean) => void {
-  const src = (v: string): string => scrubUrl(v, pub)
+export function maskAttrsFn(level: MaskLevel, extraMask: string, pub?: (u: URL) => boolean): (a: Record<string, unknown>, el: Element | null, mut: boolean) => void {
   const text = maskTextFn(level, extraMask)
   const masked = MASKED + extraMask
+  // public images: an <img>'s src, or a srcset (only <img> and <picture>'s <source> have one), outside every masked
+  // region, below `text`; never a frame's, a video's or an object's
+  const pubOf = (el: Element | null, n: string): typeof pub =>
+    pub && level !== 'text' && el && (n === 'srcset' || (n === 'src' && el.tagName === 'IMG')) && !deep(el, masked) ? pub : undefined
   return (a, el, mut) => {
     for (const k in a) {
       const v = a[k]
@@ -256,7 +251,10 @@ export function maskAttrsFn(level: MaskLevel, extraMask: string, pub?: (path: st
         const scheme = /^\s*([a-z][\w+.-]*):/i.exec(v)
         const sc = scheme ? scheme[1]!.toLowerCase() : ''
         a[k] = sc === 'javascript' ? '#' : sc && sc !== 'http' && sc !== 'https' ? sc + ':*' : maskUrl(v).url || '#'
-      } else if (SRC_ATTR.test(n)) a[k] = /^\s*(blob|data):/i.test(v) ? '' : n === 'srcset' ? v.replace(/[^\s,]+/g, (u) => src(u)) : src(v)
+      } else if (SRC_ATTR.test(n)) {
+        const p = pubOf(el, n)
+        a[k] = /^\s*(blob|data):/i.test(v) ? '' : n === 'srcset' ? v.replace(/[^\s,]+/g, (u) => scrubUrl(u, p)) : scrubUrl(v, p)
+      }
       else if (n.indexOf('data-') === 0) a[k] = level === 'text' || deep(el, masked) ? stars(v) : UI_WORD.test(v) ? v : text(v, el as HTMLElement | null)
       else if (TEXT_ATTR.test(n)) a[k] = text(v, el as HTMLElement | null)
     }

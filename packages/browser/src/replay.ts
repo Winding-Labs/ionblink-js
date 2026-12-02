@@ -35,7 +35,7 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
   if (CRAWLER.test(navigator.userAgent)) return 'crawler'
   if (document.getElementsByTagName('*').length > MAX_ELEMENTS) return 'dom_too_large'
   const extraMask = validSelectors(api.mask)
-  const fix = maskAttrsFn(api.level, extraMask, publicPaths(api.opts && api.opts.publicImages))
+  const fix = maskAttrsFn(api.level, extraMask, publicPaths(api.opts && api.opts.publicImages, location.origin))
   const el = (id: number): Element | null => {
     const n = record.mirror.getNode(id) as Node | null
     return n && n.nodeType === 1 ? (n as Element) : null

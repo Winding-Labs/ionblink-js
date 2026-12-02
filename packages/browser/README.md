@@ -174,10 +174,12 @@ can carry out the withdrawal. The choice is kept for 6 months.
 - `blob:` and `data:` images and file inputs are always blocked in replay.
 - Image URLs: a path segment holding an email, a long token or id, a phone or card number is replaced by `:redacted`
   (a built asset's hashed name stays), so such an image doesn't show in the player. For images anyone may open whose
-  names are ids (a map place's photos, a CMS's uploads), list their paths: `replay: { publicImages: ['/media/places/*'] }`
-  keeps long ids in those paths; emails, keys, JWTs, card and phone numbers in them are still redacted, and query values
-  are scrubbed as always. Only your page's code can set it (remote config can't). Don't list private files: an id in
-  the path is how they're reached.
+  names are ids (a map place's photos, a CMS's uploads), list their paths on your origin:
+  `replay: { publicImages: ['/media/places/**'] }` (`*` is one segment, `**` any depth). In an `<img>` src or a srcset
+  there, segments of letters, digits, `_` and `-` keep their ids; an API key or 9 digits in one is still redacted, any
+  other segment is treated as usual, and query values are scrubbed. Not at the `text` level or inside masked regions;
+  only your page's code can set it (remote config can't). Don't list private files: an id in the path is how they're
+  reached.
 
 ## First-party proxy
 

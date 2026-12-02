@@ -8,7 +8,8 @@
 const EMAIL = /[^\s@<>()[\]"',;:]{1,64}@[^\s@<>()[\]"',;:]{1,253}\.[a-z]{2,}/gi
 // a header part over 500 characters is still caught piece by piece by TOKEN
 const JWT = /\beyJ[\w-]{6,500}\.[\w-]{6,}\.[\w-]{6,}/g
-const KEYS = /\b(?:sk_live_|sk_test_|rk_live_|pk_live_|ib_sk_|ghp_|gho_|ghs_|github_pat_|xox[abpr]-|AKIA|AIza|ya29\.)[\w.-]{8,}/g
+/** API keys by their prefix (Stripe, IonBlink, OpenAI, Anthropic, GitHub, Slack, AWS, Google). */
+export const KEYS = /\b(?:sk_(?:live|test)_|[rp]k_live_|ib_sk_|sk-(?:proj|ant)-|gh[opsu]_|github_pat_|xox[abpr]-|AKIA|AIza|ya29\.)[\w.-]{8,}/g
 const SSN = /\b\d{3}-\d{2}-\d{4}\b/g
 const IBAN = /\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b/g
 const DIGITS = /\+?\(?\d[\d\s().-]{7,}\d/g

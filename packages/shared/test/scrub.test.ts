@@ -37,6 +37,10 @@ describe('scrub: PII never leaves in strings', () => {
     expect(scrub(long)).toBe('x'.repeat(6) + '*'.repeat(long.length - 6))
   })
 
+  test('OpenAI, Anthropic and GitHub user keys are starred', () => {
+    for (const k of ['sk-proj-abcdEFGH1234', 'sk-ant-api03-abcdEFGH', 'ghu_abcdEFGH1234']) expect(scrub('key ' + k + ' end')).toBe('key ' + '*'.repeat(k.length) + ' end')
+  })
+
   test('a non-Luhn 16-digit run without separators is not a card (order ids stay)', () => {
     expect(scrub('order 1234567812345678')).toBe('order 1234567812345678')
   })

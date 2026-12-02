@@ -146,32 +146,53 @@ describe('sensitive fields', () => {
   test('images under a path the page marked public keep their ids; PII in them is still redacted', () => {
     // production 2026-12-02: Highlights' place photos (/media/places/places/<place id>/photos/<photo ref>) were
     // ':redacted' in every replay, so its trip pages played with empty photo cards; PostHog showed them
-    document.body.innerHTML = '<img id="i">'
-    const pub = publicPaths(['/media/places/*', 'no-slash', 42])
-    const src = (v: string, p: typeof pub | null = pub) => {
+    document.body.innerHTML =
+      '<img id="i"><picture><source id="s"></picture><iframe id="f"></iframe><video id="v"></video><div data-ib-mask><img id="m"></div><div class="secret"><img id="x"></div>'
+    const pub = publicPaths(['/media/places/**', '/pub/*/a.png', 'https://x.com/media/**', 'no-slash', 42], 'https://highlights.ai')
+    const at = (id: string, v: string, o: { p?: typeof pub; level?: 'controls' | 'text'; extra?: string } = {}) => {
       const a: Record<string, unknown> = { src: v, srcset: `${v} 330w` }
-      maskAttrsFn('controls', '', p || undefined)(a, document.getElementById('i'), false)
+      maskAttrsFn(o.level || 'controls', o.extra || '', 'p' in o ? o.p : pub)(a, document.getElementById(id), false)
       return a
     }
+    const src = (v: string) => at('i', v).src
     const photo = 'https://highlights.ai/media/places/places/ChIJ3biyIABbwokRfKaHDvAE6q0/photos/AV-0GLdOHBJODe1YIMOnrtRNpHasxzMTHN44rTjE47DFIriS-TPPM4PzoAfigSR91?w=330'
-    expect(src(photo)).toEqual({ src: photo, srcset: `${photo} 330w` })
-    // without the option, or outside the paths, the ids are redacted as before
-    expect(src(photo, null).src).toBe('https://highlights.ai/media/places/places/:redacted/photos/:redacted?w=330')
-    expect(src('https://x.com/u/Zx81kQhiddenv4lueSecretToken123456.png').src).toBe('https://x.com/u/:redacted')
-    // inside them: emails, keys, JWTs, phone numbers and key=value are still redacted, and query values scrubbed
-    expect(src('https://x.com/media/places/jane.doe@example.com/a.png').src).toBe('https://x.com/media/places/:redacted/a.png')
-    expect(src('https://x.com/media/places/AKIA0000EXAMPLE0000/a.png').src).toBe('https://x.com/media/places/:redacted/a.png')
-    expect(src('https://x.com/media/places/sk_live_0000-0000-0000-0000-0000-0000/a.png').src).toBe('https://x.com/media/places/:redacted/a.png')
-    expect(src('https://x.com/media/places/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U/a.png').src).toBe(
-      'https://x.com/media/places/:redacted/a.png',
+    const red = 'https://highlights.ai/media/places/places/:redacted/photos/:redacted?w=330'
+    expect(at('i', photo)).toEqual({ src: photo, srcset: `${photo} 330w` })
+    expect(at('s', photo).srcset).toBe(`${photo} 330w`) // a <picture> source
+    // without the option, on another origin, in a frame or a video, in a masked region or at the `text` level: redacted
+    expect(at('i', photo, { p: undefined }).src).toBe(red)
+    expect(src(photo.replace('highlights.ai', 'evil.example'))).toBe(red.replace('highlights.ai', 'evil.example'))
+    expect(at('f', photo).src).toBe(red)
+    expect(at('v', photo).src).toBe(red)
+    expect(at('m', photo).src).toBe(red)
+    expect(at('x', photo, { extra: ',.secret' }).src).toBe(red)
+    expect(at('i', photo, { level: 'text' }).src).toBe(red)
+    // `*` is one segment, `**` any depth; the page's own origin only (a full URL is ignored)
+    const H = 'https://highlights.ai/'
+    expect(src(H + 'pub/AV0GLdOHBJODe1YIMOnrtRNpHasxzMTH/a.png')).toBe(H + 'pub/AV0GLdOHBJODe1YIMOnrtRNpHasxzMTH/a.png')
+    expect(src(H + 'pub/q/AV0GLdOHBJODe1YIMOnrtRNpHasxzMTH/a.png')).toBe(H + 'pub/q/:redacted/a.png')
+    expect(src('https://x.com/media/AV0GLdOHBJODe1YIMOnrtRNpHasxzMTH/a.png')).toBe('https://x.com/media/:redacted/a.png')
+    // inside a public path: emails, keys, JWTs, phone numbers (alone or in an id), escapes and key=value are redacted
+    const P = 'https://highlights.ai/media/places/'
+    for (const x of [
+      'jane.doe@example.com',
+      'AKIA0000EXAMPLE0000',
+      'sk_live_0000-0000-0000-0000-0000-0000',
+      'sk-proj-0000-0000-0000-0000-0000-0000',
+      'user_sk-ant-0000-0000-0000-0000-0000',
+      'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U',
+      '415-555-0134',
+      'user_4155550134_AV0GLdOHBJODe1YIMOnrtRNpHasxzMTH',
+      'token:Qw9secretSIGNATUREvalue1234567890ab',
+      'a%3BQw9secretSIGNATUREvalue1234567890ab',
+      'access_token=Qw9secretSIGNATUREvalue1234567890ab',
+    ])
+      expect(src(P + x + '/a.png')).toBe(P + ':redacted/a.png')
+    expect(src(P + 'AV0GLdOHBJODe1YIMOnrtRNpHasxzMTH/a.png?sig=Qw9secretSIGNATUREvalue1234567890ab')).toBe(
+      P + 'AV0GLdOHBJODe1YIMOnrtRNpHasxzMTH/a.png?sig=' + '*'.repeat('Qw9secretSIGNATUREvalue1234567890ab'.length),
     )
-    expect(src('https://x.com/media/places/415-555-0134/a.png').src).toBe('https://x.com/media/places/:redacted/a.png')
-    expect(src('https://x.com/media/places/access_token=Qw9secretSIGNATUREvalue1234567890ab/a.png').src).toBe('https://x.com/media/places/:redacted/a.png')
-    expect(src('https://x.com/media/places/AV0GLdOHBJODe1YIMOnrtRNpHasxzMTH/a.png?sig=Qw9secretSIGNATUREvalue1234567890ab').src).toBe(
-      'https://x.com/media/places/AV0GLdOHBJODe1YIMOnrtRNpHasxzMTH/a.png?sig=' + '*'.repeat('Qw9secretSIGNATUREvalue1234567890ab'.length),
-    )
-    expect(publicPaths(['no-slash'])).toBeUndefined()
-    expect(publicPaths('/media/*')).toBeUndefined()
+    expect(publicPaths(['no-slash', 'https://a.com/*', '/*'.repeat(101)], 'https://a.com')).toBeUndefined()
+    expect(publicPaths('/media/*', 'https://a.com')).toBeUndefined()
   })
 
   test("a built asset's hashed name loads in the player; tokens, UUIDs and emails in image paths are still redacted", () => {
