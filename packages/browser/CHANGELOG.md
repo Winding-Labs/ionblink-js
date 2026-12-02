@@ -1,5 +1,19 @@
 # Changelog: ionblink-js
 
+## Unreleased
+
+- Replay: an inline `<style>` whose rules Chrome and Safari can't write back is recorded from its own text. When a
+  shorthand holding `var()` is followed by one of its longhands (`font: 800 1em var(--display); font-stretch: 112%`),
+  CSSOM's `cssText`, which rrweb records, gives every longhand empty and drops the shorthand, so the replay drew
+  headings in the default font. PostHog's recorder reads the element's text and showed them right (2026-12-02
+  comparison: ClassMetric's, Zest's, ePlan's and Serpie's inline styles, 42 to 572 lost declarations per page; 0 after).
+  The text is used only when it holds the same rules as the sheet at every depth, so rules a script inserted still
+  come from CSSOM. Linked stylesheets are unchanged (PostHog's lose the same declarations).
+- Replay: a chunk holding a click, tap or typing goes within 2 s, as PostHog's recorder sends every 2 s, instead of
+  at the lane's 10 s. A tab that ends without a hide or pagehide (a killed app, a scripted or crashed browser) kept
+  the page but lost its last click (7 of 148 replays with clicks on 2026-12-02). Replay chunk 23,795 -> 24,086 bytes
+  brotli (budget 23.25 -> 23.55 KB).
+
 ## 0.1.9 - 2026-12-02
 
 - Replay starts at the page's load event or 3 s into the page, whichever comes first. A page whose load event came late
