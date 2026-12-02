@@ -88,7 +88,7 @@ const rows: [string, number, number, number][] = [
   [`replay chunk (dist/${rf})`, br(file(rf)), gz(file(rf)), 23.6 * 1024],
   [`inspector chunk (dist/${inf})`, br(file(inf)), gz(file(inf)), 4 * 1024],
   ['snippet (dist/snippet.min.js)', br(file('snippet.min.js')), gz(file('snippet.min.js')), 0.3 * 1024],
-  ['npm initial (consumer bundle)', npmInitial, npmInitialGz, Math.round(11.12 * 1024)], // 11.00 -> 11.10 for headers() (verified identities, 2026-12-01); 11.12: 0.1.9 offline queue for big chunks
+  ['npm initial (consumer bundle)', npmInitial, npmInitialGz, Math.round(11.14 * 1024)], // 11.00 -> 11.10 for headers() (verified identities, 2026-12-01); 11.12: 0.1.9 offline queue for big chunks; 11.14: the two-digit patch version (0.1.10)
 ]
 let ok = true
 for (const [name, size, gzSize, limit] of rows) {
