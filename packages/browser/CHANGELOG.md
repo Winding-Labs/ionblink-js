@@ -1,5 +1,24 @@
 # Changelog: ionblink-js
 
+## Unreleased
+
+From replays that lost batches in production (2026-12-02):
+
+- A beacon the browser took no longer counts as delivered. Android Chrome takes `sendBeacon` calls while offline or
+  about to freeze and then drops them: one IonCipher session lost 16 events batches (15 clicks among them) and 6
+  replay chunks, one holding the full snapshot that 38,617 later changes needed. A beaconed batch now stays queued, in
+  memory and in the offline queue (marked, with its time), until a 2xx comes within 30 s of the beacon. A later 2xx,
+  on the same page or the site's next page load, sends it again by fetch with the same batch id (ingest keeps one copy
+  per batch id).
+- Nothing is beaconed while `navigator.onLine` is false: the offline queue keeps it and it goes once online.
+- The offline queue (50 records) makes room by dropping a beaconed batch first, then the oldest never sent, and a
+  replay chunk with a full snapshot last. It used to drop the oldest, which is the full snapshot of a recording sent
+  while the network fails.
+- Replay waits for a tab's first time shown: a page prerendered or opened in the background and hidden since load
+  recorded the app's empty shell and nothing after it (IonRift). It starts on the first `visibilitychange` to visible
+  or `prerenderingchange`. Events are captured as before.
+- Core 10,906 -> 10,993 bytes brotli (budget 10.75 KB), extras chunk 8,741 -> 8,834 (budget 8.65 KB).
+
 ## 0.1.11 - 2026-12-03
 
 From watching IonBlink's replays of every Winding site next to PostHog's (2026-12-02/03):

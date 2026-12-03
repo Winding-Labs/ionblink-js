@@ -1,5 +1,8 @@
 // The offline queue: one IndexedDB database per site key, one object store of batches keyed by batch id (UUIDv7,
-// so key order is time order). Bounded to `max` records; the oldest go first. Memory only when IndexedDB is missing.
+// so key order is time order). Bounded to `max` records. Past it, what goes first: a batch a beacon took (it most
+// likely arrived) before one never sent, and a replay chunk with a full snapshot last (every chunk after it replays
+// nothing without it, and it's the oldest of its recording); the oldest first within each. Memory only when IndexedDB
+// is missing.
 
 import type { QueueStore, StoredItem } from './transport'
 import { report } from './util'
@@ -50,7 +53,12 @@ export function openQueue(name: string, max = 50): QueueStore | null {
           const k = s.getAllKeys()
           k.onsuccess = () => {
             const keys = k.result
-            for (let i = 0; i < keys.length - max; i++) s.delete(keys[i]!)
+            if (keys.length <= max) return
+            const v = s.getAll() as IDBRequest<StoredItem[]> // same order as the keys
+            v.onsuccess = () => {
+              const rank = v.result.map((r) => (r.s ? 0 : 1) + (r.b.lane === 'replay' && r.b.replay.some((e) => e.type === 2) ? 2 : 0))
+              for (const i of keys.map((_, i) => i).sort((a, b) => rank[a]! - rank[b]! || a - b).slice(0, keys.length - max)) s.delete(keys[i]!)
+            }
           }
         }),
       )

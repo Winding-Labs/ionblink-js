@@ -61,10 +61,15 @@ export function createReplay(api: XApi): ReplayHost {
   const off = (r: ReplayOffReason): void => api.rset({ on: false, off: r })
 
   let lvl = '' // the masking level the recording started at
+  // a tab nobody has seen yet (prerendered, or opened in the background and hidden since) would record the app's empty
+  // shell and nothing after it (IonRift, 2026-12-02): replay waits for the first time it's shown; events don't
+  let seen = false
+  for (const t of ['visibilitychange', 'prerenderingchange']) document.addEventListener(t, guard('replay', maybe))
   function maybe(): void {
     // the fresh config raised (or lowered) the level a cached one started the recording at: start again at the new one
     if (api.rget().on && lvl && lvl !== api.level()) stop()
     if (api.rget().on || loading) return
+    if (!(seen = seen || (document.visibilityState === 'visible' && !(document as { prerendering?: boolean }).prerendering))) return
     const g = gate()
     if (g === 'wait') return
     if (g) return off(g)
