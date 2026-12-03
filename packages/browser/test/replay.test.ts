@@ -95,6 +95,18 @@ describe('replay budget', () => {
     expect(released.at(-1)![0]!.attributes).toEqual({ class: 'a101' })
   })
 
+  test("one(id) sends what's held for an element now (an inlined image's late src then can't be overwritten)", () => {
+    const released: { id: number; attributes: Record<string, unknown> }[][] = []
+    const limit = createLimit((a) => void released.push(a))
+    for (let i = 1; i <= 101; i++) limit.pass(attrs(6, { src: 'https://shop.example.com/api/icon/' + i }, 1000))
+    limit.pass(attrs(7, { class: 'x' }, 1000))
+    expect(released.length).toBe(0)
+    limit.one(6)
+    expect(released).toEqual([[{ id: 6, attributes: { src: 'https://shop.example.com/api/icon/101' } }]])
+    limit.drain() // the held src never comes again, after the image
+    expect(released.flat().filter((a) => a.id === 6).length).toBe(1)
+  })
+
   test('a whole style string, then a diff: the string goes out before the diff is held', () => {
     const released: { id: number; attributes: Record<string, unknown> }[][] = []
     const limit = createLimit((a) => void released.push(a))
