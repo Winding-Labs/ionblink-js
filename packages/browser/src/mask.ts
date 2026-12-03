@@ -186,77 +186,109 @@ export function publicPaths(list: unknown, origin: string): ((u: URL) => boolean
   return res.length ? (u) => res.some((r) => r.test(u.origin + u.pathname)) : undefined
 }
 
-/** Inlined image bytes per page load (`used` across restarts; ≤ 2.5% of replay.ts's 20 MB page budget), and at most
- *  `one` bytes and 128 px on the long side for one image. */
-export const INLINE = { max: 512 * 1024, one: 16 * 1024, used: 0 }
+/** Inlined image bytes per page load (`used`, each URL charged once, across restarts; ≤ 2.5% of replay.ts's 20 MB page
+ *  budget), at most `one` bytes for one image and `event` bytes of inlined images in one event (a full snapshot or a
+ *  mutation; repeats count), so a heavy page's snapshot stays well under ingest's 2 MB. `seen`: each URL's result, a
+ *  failure included, so one URL is encoded at most once a page load. */
+export const INLINE = { max: 512 * 1024, one: 16 * 1024, event: 256 * 1024, used: 0, seen: new Map<string, string>() }
 
 /** A loaded image's pixels as a WebP data URL (PNG where the browser can't encode WebP), drawn at most 128 px on the
- *  long side and at most twice its rendered size; '' when it can't be read (a cross-origin redirect taints the canvas)
- *  or is over a cap. */
+ *  long side and at most twice its rendered size, once per URL; '' when the page budget is spent, the image is over
+ *  2 megapixels (no big synchronous decode inside a snapshot), can't be read (a cross-origin redirect taints the
+ *  canvas) or comes out over 16 KB. */
 function pixels(img: HTMLImageElement): string {
+  const u = img.currentSrc
+  let d = INLINE.seen.get(u)
+  if (d !== undefined) return d
+  if (INLINE.used >= INLINE.max) return ''
   const w = img.naturalWidth
   const h = img.naturalHeight
   const s = Math.min(1, 128 / Math.max(w, h), (2 * Math.max(img.width, img.height) || 128) / Math.max(w, h))
-  try {
-    const c = img.ownerDocument.createElement('canvas')
-    c.width = Math.ceil(w * s)
-    c.height = Math.ceil(h * s)
-    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
-    const d = c.toDataURL('image/webp', 0.8)
-    if (/^data:image\/(webp|png);base64,/.test(d) && d.length <= INLINE.one && INLINE.used + d.length <= INLINE.max) {
-      INLINE.used += d.length
-      return d
+  d = ''
+  if (w * h <= 2e6)
+    try {
+      const c = img.ownerDocument.createElement('canvas')
+      c.width = Math.ceil(w * s)
+      c.height = Math.ceil(h * s)
+      c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
+      d = c.toDataURL('image/webp', 0.8)
+      if (!/^data:image\/(webp|png);base64,/.test(d) || d.length > INLINE.one) d = ''
+    } catch (e) {
+      // tainted or no 2D canvas: the URL stays
     }
-  } catch (e) {
-    // tainted or no 2D canvas: the URL stays
-  }
-  return ''
+  if (INLINE.used + d.length > INLINE.max) d = ''
+  INLINE.used += d.length
+  if (INLINE.seen.size > 500) INLINE.seen.clear()
+  INLINE.seen.set(u, d)
+  return d
 }
+
+/** An inliner: the image's data URL or '', with `n` the inlined bytes of the event being masked (replay.ts counts
+ *  them in its size estimate and zeroes `n` after each event). */
+export type Inliner = ((el: Element | null) => string) & { n: number }
 
 /** `replay.inlineImages` (default off): for an `<img>` on the page's own origin whose path matches one of the page's
  *  patterns (publicPaths: the page's code only, never remote config), its pixels as a small data URL (pixels) once it
  *  has loaded, so the player shows an image only the visitor's login can load. Never at the `text` level, inside a
- *  masked or blocked region, or in typed content; a page's own `data:` or `blob:` image (an upload preview) never
- *  matches, since only an http(s) URL on the origin can. Returns the data URL now, or '' and, when the image is still
- *  loading, hands it to `late` once it has. */
+ *  masked or blocked region, in typed content, in a frame or with a `crossorigin` attribute (a CORS redirect could
+ *  draw another origin's image); a page's own `data:` or `blob:` image (an upload preview) never matches, since only
+ *  an http(s) URL on the origin can. The URL checked is the src set (a mutation comes before the load), then at load
+ *  the one loaded. Returns the data URL now, or '' and, when the image is still loading, hands it to `late` once it
+ *  has, if `live()` still says the recorder runs. */
 export function inliner(
   list: unknown,
   level: MaskLevel,
   extraMask: string,
   extraBlock: string,
   late: (img: HTMLImageElement, d: string) => void,
-): ((el: Element | null) => string) | undefined {
+  live: () => boolean,
+): Inliner | undefined {
   const ok = publicPaths(list, location.origin)
   if (!ok || level === 'text') return undefined
   const hide = MASKED + extraMask + ',' + BLOCKED + extraBlock
   const wait = new WeakSet<Element>()
-  const fits = (img: HTMLImageElement): boolean => {
+  const fits = (img: HTMLImageElement, u: string): boolean => {
     try {
       const up = img.parentElement
       // a <picture>'s <source> would win over the inlined src in the player
-      return !(up && up.tagName === 'PICTURE') && !deep(img, hide) && !typed(img) && ok(new URL(img.currentSrc || img.src))
+      return (
+        img.ownerDocument === document &&
+        !img.hasAttribute('crossorigin') &&
+        !(up && up.tagName === 'PICTURE') &&
+        !deep(img, hide) &&
+        !typed(img) &&
+        ok(new URL(u))
+      )
     } catch (e) {
       return false
     }
   }
-  return (el) => {
-    if (!el || el.tagName !== 'IMG' || !fits(el as HTMLImageElement)) return ''
+  /** Within the event's share: `d`, counted, or ''. */
+  const take = (d: string): string => {
+    if (!d || inl.n + d.length > INLINE.event) return ''
+    inl.n += d.length
+    return d
+  }
+  const inl = ((el) => {
     const img = el as HTMLImageElement
-    if (img.complete && img.naturalWidth) return pixels(img)
+    if (!el || el.tagName !== 'IMG' || !fits(img, img.src || img.currentSrc)) return ''
+    if (img.complete && img.naturalWidth) return fits(img, img.currentSrc) ? take(pixels(img)) : ''
     if (!wait.has(img)) {
       wait.add(img)
       img.addEventListener(
         'load',
         () => {
           wait.delete(img)
-          const d = fits(img) ? pixels(img) : ''
+          const d = live() && fits(img, img.currentSrc) ? pixels(img) : ''
           if (d) late(img, d)
         },
         { once: true },
       )
     }
     return ''
-  }
+  }) as Inliner
+  inl.n = 0
+  return inl
 }
 
 /** A resource URL (img src): unchanged unless it carries PII; then the path is redacted segment by segment (a built
@@ -307,7 +339,7 @@ export function maskAttrsFn(
   level: MaskLevel,
   extraMask: string,
   pub?: (u: URL) => boolean,
-  inl?: (el: Element | null) => string,
+  inl?: Inliner,
 ): (a: Record<string, unknown>, el: Element | null, mut: boolean) => void {
   const text = maskTextFn(level, extraMask)
   const masked = MASKED + extraMask

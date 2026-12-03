@@ -47,15 +47,27 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
   if (CRAWLER.test(navigator.userAgent)) return 'crawler'
   if (document.getElementsByTagName('*').length > MAX_ELEMENTS) return 'dom_too_large'
   const extraMask = validSelectors(api.mask)
-  // an image inlined once it loads (mask.ts inliner) goes as its own src change, already masked
-  const inl = inliner(api.opts && api.opts.inlineImages, api.level, extraMask, validSelectors(api.block), (img, src) => {
-    const id = record.mirror.getId(img)
-    try {
-      if (id > 0) emit({ type: 3, timestamp: Date.now(), data: { source: 0, adds: [], removes: [], texts: [], attributes: [{ id, attributes: { src, srcset: null } }] } } as RrwebEvent, true)
-    } catch (e) {
-      api.report('replay.inline', e)
-    }
-  })
+  // an image inlined once it loads (mask.ts inliner) goes as its own src change, already masked, after whatever the
+  // limit holds for it (a held src would otherwise come later and replace the image)
+  const inl = inliner(
+    api.opts && api.opts.inlineImages,
+    api.level,
+    extraMask,
+    validSelectors(api.block),
+    (img, src) => {
+      const id = record.mirror.getId(img)
+      try {
+        if (id > 0) {
+          limit.one(id)
+          inl!.n = src.length
+          emit({ type: 3, timestamp: Date.now(), data: { source: 0, adds: [], removes: [], texts: [], attributes: [{ id, attributes: { src, srcset: null } }] } } as RrwebEvent, true)
+        }
+      } catch (e) {
+        api.report('replay.inline', e)
+      }
+    },
+    () => live,
+  )
   const fix = maskAttrsFn(api.level, extraMask, publicPaths(api.opts && api.opts.publicImages, location.origin), inl)
   const el = (id: number): Element | null => {
     const n = record.mirror.getNode(id) as Node | null
@@ -122,6 +134,7 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
     if (ev.type === 4 && buf.length) flush() // a new recording (meta + full snapshot) starts its own chunk
     const d = ev.data as { adds?: unknown[]; texts?: unknown[]; attributes?: unknown[] } | null
     if (!ready) {
+      if (inl) inl.n = 0
       maskEvent(ev)
       if (!limit.pass(ev)) return
     }
@@ -132,8 +145,10 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
         : ev.type === 6
           ? 60 + JSON.stringify(d).length // a console line (≤ 2 KB) or a request
           : 120 + (d && d.adds ? d.adds.length * 400 : 0) + (d && d.texts ? d.texts.length * 60 : 0) + (d && d.attributes ? d.attributes.length * 80 : 0)
-    bytes += est
-    total += est
+    const img = inl ? inl.n : 0 // inlined images' bytes (base64 barely compresses)
+    if (inl) inl.n = 0
+    bytes += est + img
+    total += est + img
     if (bytes >= CHUNK) flush()
     else {
       // a click, tap or typing goes soon, unless ingest asked the SDK to send less (flush_s raised the interval)
@@ -237,9 +252,9 @@ type Attrs = { id: number; attributes: Record<string, unknown> }
  *  left of it: only a change that is attributes alone is thinned (adds, removes and text keep the replay's tree whole).
  *  Once an element has something held, its later changes wait too, so they never go out of order; what's held is
  *  merged per element and handed to `release` within HOLD_MS, or first when a change that isn't thinned touches the
- *  element. `drain` hands over everything now (a flush at pagehide, the end); a full snapshot drops it (the snapshot
+ *  element (or `one` is called for it: an inlined image's late src). `drain` hands over everything now (a flush at pagehide, the end); a full snapshot drops it (the snapshot
  *  has the latest of everything). */
-export function createLimit(release: (a: Attrs[]) => void): { pass: (ev: RrwebEvent) => boolean; drain: () => void } {
+export function createLimit(release: (a: Attrs[]) => void): { pass: (ev: RrwebEvent) => boolean; drain: () => void; one: (id: number) => void } {
   let tokens = new Map<number, number[]>()
   let held = new Map<number, Record<string, unknown>>()
   let timer: ReturnType<typeof setTimeout> | 0 = 0
@@ -283,6 +298,7 @@ export function createLimit(release: (a: Attrs[]) => void): { pass: (ev: RrwebEv
   }
   return {
     drain,
+    one,
     pass(ev) {
       if (ev.type === 2) held = new Map()
       const d = ev.data as { source?: number; adds?: unknown[]; removes?: unknown[]; texts?: unknown[]; attributes?: Attrs[] } | null

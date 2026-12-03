@@ -186,9 +186,10 @@ can carry out the withdrawal. The choice is kept for 6 months.
   your origin and their pixels go into the recording instead: `replay: { inlineImages: ['/api/icon/*'] }` (the same
   patterns as `publicImages`, at most 20; off by default). Once an `<img>` there has loaded, it is drawn at most
   128 px on the long side (and at most twice its size on the page) and sent as a WebP data URL (PNG in Safari) of at
-  most 16 KB in place of its URL, its srcset dropped; at most 512 KB per page load, after which the URL goes as usual.
-  Not at the `text` level, inside masked or blocked regions or typed content, inside a `<picture>`, or off your
-  origin; a page's own `data:` and `blob:` images (upload previews) stay blocked. Only your page's code can set it.
+  most 16 KB in place of its URL, its srcset dropped; each URL is encoded once and copies reuse it, at most 256 KB of
+  images go in one snapshot or change and 512 KB per page load, after which the URL goes as usual. Images over 2
+  megapixels are never drawn. Not at the `text` level, inside masked or blocked regions or typed content, inside a
+  `<picture>` or a frame, with a `crossorigin` attribute, or off your origin; a page's own `data:` and `blob:` images (upload previews) stay blocked. Only your page's code can set it.
   The pixels leave the browser, so list icons and logos, not people's photos or uploads.
 - Signed image URLs (`?sig=…`, `?token=…`) keep their signature scrubbed, on purpose: a signed URL is a credential to
   the file for as long as it lives, and a replay outlives the visit. Such an image can't load in the player; list its

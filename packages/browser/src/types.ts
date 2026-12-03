@@ -56,9 +56,10 @@ export interface InitOptions {
      *  `<img>` that only the visitor's login can load (an icon behind your API's auth, a signed URL) is broken in the
      *  player, which loads images from another origin without cookies. Once such an image has loaded, it is drawn to a
      *  canvas at most 128 px on the long side and sent as a WebP data URL (PNG in Safari) of at most 16 KB in place of its
-     *  URL; 512 KB at most per page load. Off by default; at most 20; only the page's code can set it. Never at the
-     *  `text` level, inside masked or blocked regions or typed content, or for a page's own `data:` or `blob:` image (an
-     *  upload preview), and never for an image that isn't on this origin. List icons and logos, not people's photos:
+     *  URL, once per URL; 256 KB at most per snapshot or change, 512 KB per page load. Off by default; at most 20; only
+     *  the page's code can set it. Never at the `text` level, inside masked or blocked regions, typed content or a
+     *  frame, with a `crossorigin` attribute, over 2 megapixels, or for a page's own `data:` or `blob:` image (an upload
+     *  preview), and never for an image that isn't on this origin. List icons and logos, not people's photos:
      *  their pixels leave the browser. A signed URL's signature is still scrubbed from any URL that isn't inlined. */
     inlineImages?: string[]
     /** Console lines in recorded sessions (log, info, warn, error, uncaught errors, unhandled rejections), masked and

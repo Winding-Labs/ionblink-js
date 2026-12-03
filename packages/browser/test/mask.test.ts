@@ -393,11 +393,14 @@ describe('replay.inlineImages', () => {
   afterEach(() => {
     Object.assign(proto, saved)
     INLINE.used = 0
+    INLINE.seen.clear()
+    out = PX
   })
-  /** A loaded image (happy-dom loads none) of natural w×h, rendered at rw×rh, on a canvas that gives `out`. */
-  function loaded(img: Element, w = 180, h = 180, rw = 24, rh = 24): HTMLImageElement {
-    for (const [k, v] of Object.entries({ complete: true, naturalWidth: w, naturalHeight: h, width: rw, height: rh }))
-      Object.defineProperty(img, k, { value: v, configurable: true })
+  const O = 'https://shop.example.com'
+  /** A loaded image (happy-dom loads none) of natural w×h, rendered at rw×rh, showing `cur` (its src by default). */
+  function loaded(img: Element, w = 180, h = 180, rw = 24, rh = 24, cur?: string): HTMLImageElement {
+    const v = { complete: true, naturalWidth: w, naturalHeight: h, width: rw, height: rh, currentSrc: cur || new URL(img.getAttribute('src')!, O).href }
+    for (const [k, x] of Object.entries(v)) Object.defineProperty(img, k, { value: x, configurable: true })
     return img as HTMLImageElement
   }
   function canvas(): void {
@@ -407,53 +410,56 @@ describe('replay.inlineImages', () => {
     }
     proto.toDataURL = () => out
   }
-  const ICON = 'https://shop.example.com/api/icon/acme.example?v=Zx81kQhiddenv4lueSecretToken123456'
+  const ICON = O + '/api/icon/acme.example?v=Zx81kQhiddenv4lueSecretToken123456'
   const page = (inner: string) => {
     document.body.innerHTML = inner
     return (id: string) => document.getElementById(id)!
   }
-  const rec = (el: Element, o: { level?: MaskLevel; mask?: string; block?: string; list?: unknown; late?: (i: HTMLImageElement, d: string) => void } = {}) => {
+  type O = { level?: MaskLevel; mask?: string; block?: string; list?: unknown; late?: (i: HTMLImageElement, d: string) => void; live?: () => boolean }
+  const make = (o: O = {}) => inliner('list' in o ? o.list : ['/api/icon/*'], o.level || 'inputs', o.mask || '', o.block || '', o.late || (() => {}), o.live || (() => true))
+  const rec = (el: Element, o: O = {}, inl = make(o)) => {
     const a: Record<string, unknown> = { src: el.getAttribute('src'), srcset: el.getAttribute('srcset') || undefined }
     if (!a.srcset) delete a.srcset
-    const inl = inliner('list' in o ? o.list : ['/api/icon/*'], o.level || 'inputs', o.mask || '', o.block || '', o.late || (() => {}))
     maskAttrsFn(o.level || 'inputs', o.mask || '', undefined, inl)(a, el, false)
     return a
   }
 
   test('a small same-origin image on a listed path goes as its pixels, downscaled; its srcset is dropped', () => {
     canvas()
-    const $ = page(`<img id="i" src="${ICON}" srcset="${ICON} 2x">`)
+    const $ = page(`<img id="i" src="${ICON}" srcset="${ICON} 2x"><img id="j" src="${O}/api/icon/big">`)
     expect(rec(loaded($('i')))).toEqual({ src: PX })
     expect(drawn).toEqual([[48, 48, 48, 48]]) // twice its rendered 24 px, not its natural 180
     expect(INLINE.used).toBe(PX.length)
-    loaded($('i'), 400, 200, 600, 300)
-    rec($('i'))
+    rec(loaded($('j'), 400, 200, 600, 300))
     expect(drawn[1]).toEqual([128, 64, 128, 64]) // at most 128 px on the long side
   })
 
-  test('off by default; never off the list, off the origin, masked, blocked, typed, at `text`, or in a <picture>', () => {
+  test('off by default; never off the list, off the origin, masked, blocked, typed, at `text`, in a <picture>, a frame or with crossorigin', () => {
     canvas()
     const other = ICON.replace('shop.example.com', 'evil.example')
     const $ = page(
-      `<img id="i" src="${ICON}"><img id="o" src="${other}"><img id="n" src="https://shop.example.com/api/me/photo.png">` +
+      `<img id="i" src="${ICON}"><img id="o" src="${other}"><img id="n" src="${O}/api/me/photo.png">` +
         `<div data-ib-mask><img id="m" src="${ICON}"></div><div class="ph-mask"><img id="pm" src="${ICON}"></div>` +
         `<div class="secret"><img id="x" src="${ICON}"></div><div class="no"><img id="b" src="${ICON}"></div>` +
-        `<div contenteditable><img id="t" src="${ICON}"></div><picture><img id="p" src="${ICON}"></picture>`,
+        `<div contenteditable><img id="t" src="${ICON}"></div><picture><img id="p" src="${ICON}"></picture>` +
+        `<img id="c" src="${ICON}" crossorigin="anonymous">`,
     )
-    for (const id of ['i', 'o', 'n', 'm', 'pm', 'x', 'b', 't', 'p']) loaded($(id))
+    // an image in a same-origin frame's document (its host may be masked: deep() doesn't climb out of a frame)
+    const fd = document.implementation.createHTMLDocument('')
+    fd.body.innerHTML = `<img id="f" src="${ICON}">`
+    const f = fd.getElementById('f')!
+    for (const id of ['i', 'o', 'n', 'm', 'pm', 'x', 'b', 't', 'p', 'c']) loaded($(id))
+    loaded(f)
     const url = (s: unknown) => typeof s == 'string' && s.indexOf('https://') === 0
-    expect(inliner(undefined, 'inputs', '', '', () => {})).toBeUndefined()
-    expect(inliner([], 'inputs', '', '', () => {})).toBeUndefined()
+    expect(make({ list: undefined })).toBeUndefined()
+    expect(make({ list: [] })).toBeUndefined()
+    expect(make({ level: 'text' })).toBeUndefined()
     expect(url(rec($('i'), { list: undefined }).src)).toBe(true)
     expect(url(rec($('i'), { level: 'text' }).src)).toBe(true)
-    expect(url(rec($('o')).src)).toBe(true)
-    expect(url(rec($('n')).src)).toBe(true)
-    expect(url(rec($('m')).src)).toBe(true)
-    expect(url(rec($('pm')).src)).toBe(true)
+    for (const id of ['o', 'n', 'm', 'pm', 't', 'p', 'c']) expect([id, url(rec($(id)).src)]).toEqual([id, true])
     expect(url(rec($('x'), { mask: ',.secret' }).src)).toBe(true)
     expect(url(rec($('b'), { block: ',.no' }).src)).toBe(true)
-    expect(url(rec($('t')).src)).toBe(true)
-    expect(url(rec($('p')).src)).toBe(true)
+    expect(url(rec(f).src)).toBe(true)
     expect(drawn).toEqual([])
     expect(rec($('i')).src).toBe(PX) // the control
   })
@@ -468,39 +474,78 @@ describe('replay.inlineImages', () => {
     expect(drawn).toEqual([])
   })
 
-  test('the byte caps hold: one image at most 16 KB, a page load at most 512 KB', () => {
+  test('one URL is drawn once a page load: copies reuse it, a failure is remembered, the budget is charged once', () => {
     canvas()
-    const $ = page(`<img id="i" src="${ICON}">`)
-    loaded($('i'))
-    out = 'data:image/webp;base64,' + 'U'.repeat(INLINE.one)
-    expect(rec($('i')).src).not.toBe(out)
-    out = PX
-    let n = 0
-    while (rec($('i')).src === PX) n++
-    expect(n).toBe(Math.floor(INLINE.max / PX.length))
-    expect(INLINE.used).toBeLessThanOrEqual(INLINE.max)
-    // a tainted canvas (a redirect to another origin) or an encoder that gives something else: the URL stays
-    INLINE.used = 0
+    const $ = page([1, 2, 3, 4, 5].map((i) => `<img id="i${i}" src="${ICON}">`).join('') + `<img id="t" src="${O}/api/icon/t">`)
+    for (let i = 1; i <= 5; i++) expect(rec(loaded($('i' + i))).src).toBe(PX)
+    expect(drawn.length).toBe(1)
+    expect(INLINE.used).toBe(PX.length)
+    // a tainted canvas (a redirect to another origin): the URL stays, and it isn't drawn again
     proto.toDataURL = () => {
       throw new Error('SecurityError')
     }
-    expect(rec($('i')).src).not.toMatch(/^data:/)
-    proto.toDataURL = () => 'data:image/svg+xml,<svg/>'
-    expect(rec($('i')).src).not.toMatch(/^data:/)
+    loaded($('t'))
+    expect(rec($('t')).src).not.toMatch(/^data:/)
+    expect(rec($('t')).src).not.toMatch(/^data:/)
+    expect(drawn.length).toBe(2)
   })
 
-  test('an image still loading goes once it has loaded, checked again then', () => {
+  test('the caps: 16 KB an image, 512 KB a page load (then nothing is drawn), 256 KB an event, no huge image decoded', () => {
     canvas()
-    const $ = page(`<img id="i" src="${ICON}"><div id="w"><img id="j" src="${ICON}"></div>`)
+    const n = 200
+    const $ = page(Array.from({ length: n }, (_, i) => `<img id="i${i}" src="${O}/api/icon/${i}">`).join('') + `<img id="h" src="${O}/api/icon/huge">`)
+    for (let i = 0; i < n; i++) loaded($('i' + i))
+    out = 'data:image/webp;base64,' + 'U'.repeat(INLINE.one)
+    expect(rec($('i0')).src).not.toMatch(/^data:/) // over 16 KB
+    out = PX
+    // 4000×3000 natural: never drawn
+    expect(rec(loaded($('h'), 4000, 3000)).src).not.toMatch(/^data:/)
+    expect(drawn.length).toBe(1)
+    // one event (each rec here is one): at most 256 KB of inlined images, repeats counted
+    const inl = make()
+    let got = 0
+    for (let i = 1; i < n; i++) if (rec($('i' + i), {}, inl).src === PX) got++
+    expect(got).toBe(Math.floor(INLINE.event / PX.length))
+    expect(inl!.n).toBeLessThanOrEqual(INLINE.event)
+    // across events: at most 512 KB a page load, then nothing more is drawn
+    let total = 0
+    for (let i = 1; i < n; i++) if (rec($('i' + i)).src === PX) total++
+    expect(INLINE.used).toBeLessThanOrEqual(INLINE.max)
+    expect(total).toBe(Math.floor(INLINE.max / PX.length))
+    const before = drawn.length
+    for (let i = 1; i < n; i++) rec($('i' + i))
+    expect(drawn.length).toBe(before)
+  })
+
+  test('an image still loading goes once it has loaded, checked again then; a src swapped to a listed path is seen', () => {
+    canvas()
+    const $ = page(`<img id="i" src="${ICON}"><div id="w"><img id="j" src="${ICON}"></div><img id="s" src="${O}/api/icon/new">`)
     const got: [string, string][] = []
     const late = (img: HTMLImageElement, d: string) => got.push([img.id, d])
     expect(rec($('i'), { late }).src).toMatch(/^https:/)
     expect(rec($('j'), { late }).src).toMatch(/^https:/)
+    // a placeholder swapped to a listed icon: in the mutation, currentSrc is still the old URL and it isn't complete
+    for (const [k, x] of Object.entries({ complete: false, currentSrc: O + '/static/placeholder.svg' })) Object.defineProperty($('s'), k, { value: x, configurable: true })
+    expect(rec($('s'), { late }).src).toMatch(/^https:/)
     loaded($('i'))
     loaded($('j'))
+    loaded($('s'))
     $('w').setAttribute('data-ib-mask', '') // masked while it loaded
-    $('i').dispatchEvent(new Event('load'))
-    $('j').dispatchEvent(new Event('load'))
-    expect(got).toEqual([['i', PX]])
+    for (const id of ['i', 'j', 's']) $(id).dispatchEvent(new Event('load'))
+    expect(got.map((g) => g[0])).toEqual(['i', 's'])
+    expect(got[0]![1]).toBe(PX)
+  })
+
+  test("a stopped recorder's late load draws nothing", () => {
+    canvas()
+    const $ = page(`<img id="i" src="${ICON}">`)
+    const got: string[] = []
+    let live = true
+    rec($('i'), { late: (img) => got.push(img.id), live: () => live })
+    live = false
+    loaded($('i')).dispatchEvent(new Event('load'))
+    expect(got).toEqual([])
+    expect(drawn).toEqual([])
+    expect(INLINE.used).toBe(0)
   })
 })
