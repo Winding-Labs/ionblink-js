@@ -1,6 +1,6 @@
 # Changelog: ionblink-js
 
-## Unreleased
+## 0.1.12 - 2026-12-03
 
 From comparing IonBlink's replays with PostHog's on Winding's own sites (2026-12-03):
 
