@@ -1,7 +1,7 @@
 // Delivery: one request in flight per lane, gzip through CompressionStream when available, retry with backoff,
 // split on 413, stop on 401/403, sendBeacon when the page is hidden or left (never offline), and an offline queue that survives
-// the page (IndexedDB). A beacon the browser took stays queued until a 2xx soon after it says the network was up then;
-// a later one sends it again (ingest keeps one copy per batch id).
+// the page (IndexedDB). A beacon the browser took stays queued until CONFIRM_MS later, when a page that wasn't frozen
+// meanwhile drops it; after a freeze it goes again by fetch (ingest keeps one copy per batch id).
 // Everything environment-specific is injected so the logic is testable.
 
 import { LIMITS, type BatchAnswer, type ReplayChunk, type WebBatch } from './protocol'
@@ -25,11 +25,19 @@ export interface StoredItem {
   s?: number
 }
 
+/** The offline queue, shared by the site's tabs: a page owns the records it writes (idb.ts). */
 export interface QueueStore {
   put(id: string, rec: StoredItem): void
   del(id: string): void
+  /** The records whose page is gone (left, or stopped beating), made this page's. */
   all(): Promise<StoredItem[]>
   clear(): void
+  /** This page is alive and holds records: other pages leave them alone. */
+  beat(): void
+  /** This page is leaving: its records are the next page's. */
+  gone(): void
+  /** Before a stored batch goes: false when another page took it (or confirmed it); else no longer marked beaconed. */
+  take(id: string): Promise<boolean>
 }
 
 export interface TransportDeps {
@@ -61,16 +69,20 @@ interface Item {
   /** The running send, so flush() can wait for it. */
   p?: Promise<void>
   stored: boolean
-  /** Handed to sendBeacon at, ms (`at` is Infinity meanwhile): the next 2xx confirms it or sends it again. */
+  /** Handed to sendBeacon at, ms (`at` is Infinity meanwhile): confirmed or sent again CONFIRM_MS later. */
   bt?: number
 }
 
 export const MAX_TRIES = 8
 export const MAX_AGE_MS = 24 * 60 * 60 * 1000
-/** A 2xx this soon after a beacon confirms it. Android Chrome takes beacons offline or about to freeze and drops them
- *  (IonCipher, 2026-12-02: 16 events batches and 6 replay chunks, one with the restart's full snapshot); a 2xx later
- *  than this sends the batch again. */
-export const CONFIRM_MS = 30000
+/** A beacon is confirmed this long after it when the page wasn't frozen meanwhile (no `freeze`, and the timer fired
+ *  within 2 × CONFIRM_MS). Android Chrome takes beacons offline or about to freeze and drops them (IonCipher,
+ *  2026-12-02: 16 events batches and 6 replay chunks, one with the restart's full snapshot): after a freeze the batch
+ *  goes again by fetch. A response can't tell: one that comes soon after a page returns from a freeze proves nothing
+ *  about beacons from before it. */
+export const CONFIRM_MS = 5000
+/** While it holds stored records a page beats this often, so other pages leave them alone (idb.ts OWNER_MS). */
+export const BEAT_MS = 4000
 
 const offline = (): boolean => typeof navigator !== 'undefined' && navigator.onLine === false
 
@@ -127,14 +139,51 @@ export function createTransport(d: TransportDeps): Transport {
     if (!d.store || (it.stored && !s)) return
     it.stored = true
     d.store.put(it.b.batch, { b: it.b, c: it.c, s })
+    beating || beat()
   }
+  let beating = false
+  let froze = 0
+  const beat = (): void => {
+    beating = false
+    if (stopped || !d.store || !q.some((x) => x.stored)) return
+    d.store.beat()
+    beating = true
+    d.schedule(beat, BEAT_MS)
+  }
+  /** The page wasn't frozen since the beacon: it went (or the page is leaving now, when a beacon goes from the browser). */
+  const fine = (x: Item, t: number): boolean => froze < x.bt! && t - x.bt! <= 2 * CONFIRM_MS
+  const confirm = (): void => {
+    const t = d.now()
+    for (const x of q.slice())
+      if (x.bt && t - x.bt >= CONFIRM_MS) {
+        if (fine(x, t)) remove(x)
+        else {
+          // frozen since: send it again, if it is still this page's (another page takes the records of one that stopped
+          // beating, and sends them) and so no longer marked beaconed
+          x.bt = 0
+          const go = (ok: boolean): void => {
+            ok ? (x.at = 0) : ((x.stored = false), remove(x))
+            void pump()
+          }
+          d.store ? d.store.take(x.b.batch).then(go) : go(true)
+        }
+      }
+  }
+  addEventListener('freeze', () => (froze = d.now()), true)
+  // left, not into the back/forward cache (that freezes): its beacons go from the browser, past the page. Not a capture
+  // listener, so it runs after the core's, which beacons what is left
+  addEventListener('pagehide', (e) => {
+    if (stopped || (e as PageTransitionEvent).persisted) return
+    const t = d.now()
+    for (const x of q.slice()) if (x.bt && fine(x, t)) remove(x)
+    d.store && d.store.gone()
+  })
 
   function handle(it: Item, res: Res, size: number): void {
     const s = res.status
     if (s >= 200 && s < 300) {
       bytes += size
       remove(it)
-      for (const x of q.slice()) if (x.bt) d.now() - x.bt < CONFIRM_MS ? remove(x) : (x.bt = x.at = 0)
       if (res.answer && d.onAnswer) d.onAnswer(res.answer, it.b)
       return
     }
@@ -257,8 +306,10 @@ export function createTransport(d: TransportDeps): Transport {
         if (t - r.c > MAX_AGE_MS) d.store.del(r.b.batch)
         continue
       }
-      q.push({ b: r.b, c: r.c, tries: 0, at: r.s ? Infinity : 0, flying: false, stored: true, bt: r.s })
+      // a beacon its page never confirmed goes again too
+      q.push({ b: r.b, c: r.c, tries: 0, at: 0, flying: false, stored: true })
     }
+    beating || beat()
     void pump()
   }
 
@@ -287,6 +338,7 @@ export function createTransport(d: TransportDeps): Transport {
           store(it, (it.bt = d.now()))
         } else store(it)
       }
+      d.schedule(confirm, CONFIRM_MS)
     },
     restore,
     attach(st) {

@@ -106,9 +106,11 @@ max(10, 2 × `flush_s`) seconds. `replay: 'off'` stops replay for the rest of th
   compress. Ingest must accept both. Offline (`navigator.onLine === false`) it beacons nothing: the batches wait in
   the offline queue.
 - A beacon the browser took is not known to have arrived (Android Chrome takes them offline or about to freeze and
-  drops them). The web SDK keeps the batch, in memory and in the offline queue, until a 2xx comes within 30 s of the
-  beacon; a 2xx later than that, on this page or the site's next page load, sends it again by fetch with the same
-  `batch` id.
+  drops them). The web SDK keeps the batch, in memory and in the offline queue, for 5 s. If the page wasn't frozen
+  meanwhile (no `freeze` event, and the 5 s timer fired on time) the beacon counts as delivered; after a freeze the
+  batch goes again by fetch with the same `batch` id. A page that is left (not into the back/forward cache) counts
+  its beacons as delivered: the browser sends them past the page. What a page leaves in the offline queue, the next
+  page load of the site (or another tab, once that page has stopped beating for 10 s) sends with the same ids.
 
 ## Idempotency and ordering
 

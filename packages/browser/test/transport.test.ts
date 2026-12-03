@@ -13,6 +13,27 @@ function batch(events = 1, pad = 0): WebBatch {
   }
 }
 
+/** An in-memory offline queue, as IndexedDB holds it (a copy per put). `other`: ids another page took. */
+function memStore() {
+  const stored: Record<string, StoredItem> = {}
+  const other = new Set<string>()
+  const log: string[] = []
+  const store: QueueStore = {
+    put: (id, r) => (stored[id] = { ...r }),
+    del: (id) => delete stored[id],
+    all: async () => Object.values(stored),
+    clear: () => Object.keys(stored).forEach((k) => delete stored[k]),
+    beat: () => log.push('beat'),
+    gone: () => log.push('gone'),
+    take: async (id) => {
+      if (!stored[id] || other.has(id)) return false
+      stored[id] = { ...stored[id]!, s: undefined }
+      return true
+    },
+  }
+  return { store, stored, other, log }
+}
+
 /** A fake clock and network: `answer` decides each response; timers run when the test advances the clock. */
 function harness(over: Partial<TransportDeps> = {}, answer: (b: Outgoing, n: number) => Res = () => ({ status: 202 })) {
   let clock = 1_000_000
@@ -119,13 +140,7 @@ describe('transport', () => {
   })
 
   test(`gives up after ${MAX_TRIES} tries but leaves the batch in the offline queue`, async () => {
-    const stored: Record<string, StoredItem> = {}
-    const store: QueueStore = {
-      put: (id, r) => (stored[id] = r),
-      del: (id) => delete stored[id],
-      all: async () => Object.values(stored),
-      clear: () => Object.keys(stored).forEach((k) => delete stored[k]),
-    }
+    const { store, stored } = memStore()
     const h = harness({ store }, () => ({ status: 0 }))
     h.t.enqueue(batch())
     await h.settle()
@@ -224,8 +239,7 @@ describe('transport', () => {
   })
 
   test('a big chunk sent as a plain fetch (it dies with the page) also waits in the offline queue until it is through', async () => {
-    const stored: Record<string, StoredItem> = {}
-    const store: QueueStore = { put: (id, r) => (stored[id] = r), del: (id) => delete stored[id], all: async () => Object.values(stored), clear: () => {} }
+    const { store, stored } = memStore()
     const answers: (() => void)[] = []
     const keepalive: boolean[] = []
     const h = harness({
@@ -251,13 +265,6 @@ describe('transport', () => {
     expect(Object.keys(stored)).toEqual([]) // it got through after all: nothing to send again
   })
 
-  /** An in-memory offline queue, as IndexedDB holds it (a copy per put). */
-  function memStore(): { store: QueueStore; stored: Record<string, StoredItem> } {
-    const stored: Record<string, StoredItem> = {}
-    const store: QueueStore = { put: (id, r) => (stored[id] = { ...r }), del: (id) => delete stored[id], all: async () => Object.values(stored), clear: () => {} }
-    return { store, stored }
-  }
-
   /** A batch the browser's sendBeacon took (it answered true), and nothing on the wire. */
   async function beaconed(over: Partial<TransportDeps> = {}) {
     const m = memStore()
@@ -272,55 +279,95 @@ describe('transport', () => {
   }
 
   test('a beacon the browser took stays queued and in the offline queue, marked with its time, and is not sent again meanwhile', async () => {
-    const { h, b, stored } = await beaconed()
+    const { h, b, stored, log } = await beaconed()
     expect(h.beacons.map((x) => JSON.parse(x.body).batch)).toEqual([b.batch])
     expect(stored[b.batch]!.s).toBe(1_000_000)
     expect(h.t.stats().queued).toBe(1)
+    expect(log).toContain('beat') // other pages leave it alone
     h.t.beaconAll()
-    await h.advance(60_000)
+    h.t.enqueue(batch())
+    await h.advance(CONFIRM_MS - 1)
     expect(h.beacons.length).toBe(1) // not beaconed twice
-    expect(h.sent.length).toBe(0) // nor fetched with no 2xx to tell
+    expect(h.sent.map((x) => x.b.batch)).not.toContain(b.batch) // and no 2xx confirms it
+    expect(stored[b.batch]).toBeDefined()
   })
 
-  test('a 2xx soon after the beacon confirms it: gone from memory and the offline queue, never sent again', async () => {
+  test('no freeze: CONFIRM_MS later the beacon is confirmed, gone from memory and the offline queue, never sent again', async () => {
     const { h, b, stored } = await beaconed()
-    await h.advance(CONFIRM_MS - 1000)
-    h.t.enqueue(batch())
-    await h.settle()
-    expect(h.sent.map((x) => x.b.batch)).not.toContain(b.batch)
+    await h.advance(CONFIRM_MS)
     expect(stored[b.batch]).toBeUndefined()
     expect(h.t.stats().queued).toBe(0)
+    await h.advance(60_000)
+    expect(h.sent.length).toBe(0)
   })
 
-  test('a 2xx long after the beacon (frozen, or the network was down) sends it again by fetch with the same batch id', async () => {
+  test('a freeze after the beacon, then back within 30 s: sent again by fetch with the same batch id', async () => {
     const { h, b, stored } = await beaconed()
-    await h.advance(CONFIRM_MS + 1000)
-    const c = batch()
-    h.t.enqueue(c)
+    await h.advance(1000)
+    dispatchEvent(new Event('freeze'))
+    h.t.enqueue(batch()) // a 2xx right after the return proves nothing about the beacon
+    await h.advance(CONFIRM_MS)
     await h.settle()
-    await h.settle()
-    expect(h.sent.map((x) => x.b.batch)).toEqual([c.batch, b.batch])
-    expect(h.sent[1]!.b).toMatchObject({ batch: b.batch, seq: b.seq, session: b.session }) // ingest keeps one copy per batch id
+    expect(h.sent.map((x) => x.b.batch)).toContain(b.batch)
+    expect(h.sent.find((x) => x.b.batch === b.batch)!.b).toMatchObject({ batch: b.batch, seq: b.seq, session: b.session })
     expect(stored[b.batch]).toBeUndefined() // through now
     expect(h.t.stats().queued).toBe(0)
   })
 
-  test('the next page load restores a beaconed batch: sent again unless a 2xx soon after the beacon confirms it', async () => {
-    for (const [ago, again] of [[60_000, true], [5_000, false]] as const) {
-      const { store, stored } = memStore()
-      const b = batch(1, 10)
-      store.put(b.batch, { b, c: 1_000_000 - ago, s: 1_000_000 - ago })
-      const h = harness({ store })
-      await h.t.restore()
-      await h.settle()
-      expect(h.sent.length).toBe(0) // waits for a 2xx to decide
-      const c = batch()
-      h.t.enqueue(c)
-      await h.settle()
-      await h.settle()
-      expect(h.sent.map((x) => x.b.batch)).toEqual(again ? [c.batch, b.batch] : [c.batch])
-      expect(stored[b.batch]).toBeUndefined()
+  test('a confirm timer that fires late (the page was suspended) sends the beacon again', async () => {
+    const { h, b } = await beaconed()
+    await h.advance(3 * CONFIRM_MS)
+    await h.settle()
+    expect(h.sent.map((x) => x.b.batch)).toEqual([b.batch])
+  })
+
+  test('sent again only if still this page\'s: one another page took (or confirmed) is dropped here, its record left alone', async () => {
+    const { h, b, stored, other } = await beaconed()
+    other.add(b.batch)
+    await h.advance(3 * CONFIRM_MS)
+    await h.settle()
+    expect(h.sent.length).toBe(0)
+    expect(h.t.stats().queued).toBe(0)
+    expect(stored[b.batch]).toBeDefined() // the other page's now
+  })
+
+  test('the page leaving (not into the back/forward cache): its beacons go from the browser; the rest is the next page\'s', async () => {
+    const { h, b, stored, log } = await beaconed()
+    const c = batch()
+    h.t.hold(true)
+    h.t.enqueue(c)
+    const core = () => h.t.beaconAll() // the core's own pagehide handler (a capture listener) runs first
+    addEventListener('pagehide', core, true)
+    try {
+      dispatchEvent(Object.assign(new Event('pagehide'), { persisted: false }))
+    } finally {
+      removeEventListener('pagehide', core, true)
     }
+    expect(h.beacons.length).toBe(2)
+    expect(stored[b.batch]).toBeUndefined()
+    expect(stored[c.batch]).toBeUndefined()
+    expect(h.t.stats().queued).toBe(0)
+    expect(log).toContain('gone')
+  })
+
+  test('the page leaving after a freeze keeps the beacons from before it: the next page sends them', async () => {
+    const { h, b, stored } = await beaconed()
+    await h.advance(1000)
+    dispatchEvent(new Event('freeze'))
+    dispatchEvent(Object.assign(new Event('pagehide'), { persisted: false }))
+    expect(stored[b.batch]).toBeDefined()
+    void h
+  })
+
+  test('the next page load sends what a gone page left, a beacon it never confirmed included, with the same batch id', async () => {
+    const { store, stored } = memStore()
+    const b = batch(1, 10)
+    store.put(b.batch, { b, c: 1_000_000 - 60_000, s: 1_000_000 - 60_000 })
+    const h = harness({ store })
+    await h.t.restore()
+    await h.settle()
+    expect(h.sent.map((x) => x.b.batch)).toEqual([b.batch])
+    expect(stored[b.batch]).toBeUndefined()
   })
 
   test('offline: no beacon (the browser would take it and drop it); the offline queue keeps it and it goes once online', async () => {
