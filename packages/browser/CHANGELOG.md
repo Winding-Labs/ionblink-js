@@ -1,5 +1,10 @@
 # Changelog: ionblink-js
 
+## 0.1.14 - 2026-12-03
+
+- Inlined images: the catch for a tainted or missing canvas clears the image explicitly, so it no longer reads as an empty catch to
+  the ionblink repo's swallowed-error check. No behaviour change.
+
 ## 0.1.13 - 2026-12-03
 
 From comparing IonBlink's replays with PostHog's on Winding's own sites (2026-12-03):

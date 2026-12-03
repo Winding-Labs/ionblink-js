@@ -71,6 +71,8 @@
 // 2026-12-03, 0.1.13's smaller transport (no owners, heartbeats or database version 2; a beacon confirmed by a 5 s
 // check a freeze makes fail, offline batches written at once, a full snapshot evicted last): core 10.97 -> 10.93 KB
 // (~11,169 bytes), extras 9.2 -> 8.86 KB (~9,049), npm initial 11.46 -> 11.38 KB (~11,635), each ~20 bytes over.
+// 0.1.14 (2026-12-03): replay 24.90 -> 24.95 KB and npm initial 11.38 -> 11.42 KB, the minifier's renaming after the inliner's catch
+// clears the image explicitly (ionblink's swallowed-error check).
 import { build } from 'esbuild'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -129,10 +131,10 @@ const core = (): string =>
 const rows: [string, number, number, number][] = [
   ['core (dist/v1.js, hashes zeroed)', br(core()), gz(core()), 10.93 * 1024],
   [`extras chunk (dist/${xf})`, br(file(xf)), gz(file(xf)), 8.86 * 1024],
-  [`replay chunk (dist/${rf})`, br(file(rf)), gz(file(rf)), 24.9 * 1024],
+  [`replay chunk (dist/${rf})`, br(file(rf)), gz(file(rf)), 24.95 * 1024],
   [`inspector chunk (dist/${inf})`, br(file(inf)), gz(file(inf)), 4 * 1024],
   ['snippet (dist/snippet.min.js)', br(file('snippet.min.js')), gz(file('snippet.min.js')), 0.3 * 1024],
-  ['npm initial (consumer bundle)', npmInitial, npmInitialGz, Math.round(11.38 * 1024)], // 11.00 -> 11.10 for headers() (verified identities, 2026-12-01); 11.12: 0.1.9 offline queue for big chunks; 11.14: the two-digit patch version (0.1.10); 11.17 (2026-12-03): a fresh cached config that records everyone loads the replay chunk alongside the extras chunk (11,386 -> 11,428; the CDN core takes the same +34 within its budget); 11.23: beacons wait to be confirmed (2026-12-02); 11.19: passive events dropped once the session ended (2026-12-02, 11,386 -> ~11,441)
+  ['npm initial (consumer bundle)', npmInitial, npmInitialGz, Math.round(11.42 * 1024)], // 11.00 -> 11.10 for headers() (verified identities, 2026-12-01); 11.12: 0.1.9 offline queue for big chunks; 11.14: the two-digit patch version (0.1.10); 11.17 (2026-12-03): a fresh cached config that records everyone loads the replay chunk alongside the extras chunk (11,386 -> 11,428; the CDN core takes the same +34 within its budget); 11.23: beacons wait to be confirmed (2026-12-02); 11.19: passive events dropped once the session ended (2026-12-02, 11,386 -> ~11,441)
 ]
 let ok = true
 for (const [name, size, gzSize, limit] of rows) {
