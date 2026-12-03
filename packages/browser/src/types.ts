@@ -164,7 +164,7 @@ export interface ReplayInputs {
 
 /** The replay controller (replayctl.ts, in the extras chunk), called by the core. */
 export interface ReplayHost {
-  /** Starts replay if the gate allows (after the load event or 3 s into the page, at idle). */
+  /** Starts replay if the gate allows (after the load event or 3 s into the page). */
   maybe(): void
   /** Stops recording; no reason means paused (resumes when the page is visible again). */
   stop(reason?: ReplayOffReason): void

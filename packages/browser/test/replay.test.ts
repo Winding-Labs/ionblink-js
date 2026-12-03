@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { createLimit, start as startReplay } from '../src/replay'
+import { createCheckout, createLimit, start as startReplay } from '../src/replay'
 import { LIMITS, type RrwebEvent } from '../src/protocol'
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -103,5 +103,127 @@ describe('replay budget', () => {
     limit.pass(attrs(5, { style: { width: '20px' } }, 1000))
     limit.drain()
     expect(released.map((r) => r[0]!.attributes.style)).toEqual(['color: red; width: 10px;', { width: '20px' }])
+  })
+})
+
+/** The recorder with its chunks collected. */
+function rec(chunks: RrwebEvent[][]) {
+  const h = startReplay({
+    level: 'inputs',
+    mask: [],
+    block: [],
+    send: (b) => void chunks.push(b),
+    every: () => LIMITS.replayFlushMs,
+    stop: () => {},
+    report: (w, e) => {
+      throw new Error(w + ': ' + String(e))
+    },
+    cfg: () => undefined,
+    opts: {},
+    fresh: true,
+  })
+  if (typeof h === 'string') throw new Error('replay declined: ' + h)
+  return h
+}
+const setHidden = (h: boolean) => {
+  if (h) Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+  else delete (document as unknown as { visibilityState?: string }).visibilityState
+  document.dispatchEvent(new Event('visibilitychange'))
+}
+const tags = (chunks: RrwebEvent[][]) => chunks.flat().filter((e) => e.type === 5).map((e) => (e.data as { tag: string }).tag)
+const fulls = (chunks: RrwebEvent[][]) => chunks.flat().filter((e) => e.type === 2).length
+
+describe('hidden and visible in the stream', () => {
+  // Dozer 2026-12-03: 89 minutes with ~33 s visible played as one frozen frame for the rest
+  test('the hide flush ends with $hidden; the return adds $visible; a recording that starts after a hidden stop says $visible', () => {
+    document.body.innerHTML = '<p>hi</p>'
+    const chunks: RrwebEvent[][] = []
+    const h = rec(chunks)
+    try {
+      expect(tags(chunks)).toEqual([]) // visible from the start: no marker
+      setHidden(true)
+      h.flush() // what the core does on the hide, before it beacons the queue
+      const last = chunks.at(-1)!.at(-1)!
+      expect(last).toMatchObject({ type: 5, data: { tag: '$hidden', payload: {} } })
+      expect(typeof last.timestamp).toBe('number')
+      setHidden(false)
+      h.flush()
+      expect(tags(chunks)).toEqual(['$hidden', '$visible'])
+      setHidden(true)
+      h.flush()
+    } finally {
+      h.stop() // replay pauses 60 s into a hide
+    }
+    delete (document as unknown as { visibilityState?: string }).visibilityState
+    const next: RrwebEvent[][] = []
+    const h2 = rec(next) // back: a new recording
+    try {
+      h2.flush()
+      expect(next.flat().map((e) => e.type)).toEqual([4, 2, 5])
+      expect(tags(next)).toEqual(['$visible'])
+    } finally {
+      h2.stop()
+    }
+  })
+})
+
+describe('extra full snapshots', () => {
+  // IonRift 2026-12-03: the first snapshot was the app's 32-node shell, the chunk with React's first render never
+  // arrived, and 165 s played blank
+  test('once, 1 s after the first burst that outgrows the first snapshot (an app shell, then its first render)', async () => {
+    let took = 0
+    const c = createCheckout(() => void took++)
+    c.seen(4, 0)
+    c.seen(2, 32) // the shell
+    c.seen(3, 10) // a spinner
+    await wait(1100)
+    expect(took).toBe(0)
+    c.seen(3, 400) // the first render
+    expect(took).toBe(0) // not mid-burst
+    await wait(1100)
+    expect(took).toBe(1)
+    c.seen(2, 442) // the snapshot it took
+    c.seen(3, 5000) // a much bigger view later: the periodic snapshot covers it
+    await wait(1100)
+    expect(took).toBe(1)
+  }, 10000)
+
+  test('every 5 minutes while visible, when something happened; the snapshot goes in a chunk of its own', () => {
+    document.body.innerHTML = '<button id="go">Go</button>'
+    const real = globalThis.setInterval
+    let tick: (() => void) | null = null
+    globalThis.setInterval = ((fn: () => void, ms: number) => {
+      if (ms === 5 * 60 * 1000) tick = fn
+      return real(() => {}, 1e9)
+    }) as typeof setInterval
+    const chunks: RrwebEvent[][] = []
+    let h: ReturnType<typeof rec>
+    try {
+      h = rec(chunks)
+    } finally {
+      globalThis.setInterval = real
+    }
+    const go = () => document.getElementById('go')!.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 5, clientY: 5 }))
+    try {
+      expect(tick).not.toBeNull()
+      tick!()
+      expect(fulls(chunks)).toBe(1) // nothing happened: no snapshot
+      go()
+      tick!()
+      expect(fulls(chunks)).toBe(2)
+      expect(chunks.at(-1)!.map((e) => e.type)).toEqual([4, 2]) // sent at once; the click went in the chunk before it
+      expect(chunks.at(-2)!.some((e) => e.type === 3)).toBe(true)
+      tick!()
+      expect(fulls(chunks)).toBe(2) // nothing since
+      go()
+      setHidden(true)
+      tick!()
+      expect(fulls(chunks)).toBe(2) // hidden: none
+      setHidden(false)
+      tick!()
+      expect(fulls(chunks)).toBe(3)
+    } finally {
+      h!.stop()
+    }
   })
 })

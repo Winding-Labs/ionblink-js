@@ -32,6 +32,14 @@ const MAX_ELEMENTS = 15000
 const BURST = 100
 const RATE = 10
 const HOLD_MS = 1000
+/** A fresh full snapshot GROWN_MS after the first burst that adds more nodes than the page's snapshot had, and every
+ *  CHECKOUT_MS while the tab is visible and something happened (PostHog: 5 min), until half the page budget is used. A
+ *  replay needs every chunk since its last full snapshot: IonRift's first snapshot was its 32-node HTML shell, the chunk
+ *  with React's first render never arrived, and all 165 s of the page load played blank (2026-12-03). */
+const GROWN_MS = 1000
+const CHECKOUT_MS = 5 * 60 * 1000
+/** The stream's last visibility marker, across restarts on this page (replay stops 60 s into a hide, starts on return). */
+let hid = false
 
 /** rrweb's serialized node (rrweb-snapshot): type 2 is an element. */
 interface SNode {
@@ -52,14 +60,17 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
     const n = record.mirror.getNode(id) as Node | null
     return n && n.nodeType === 1 ? (n as Element) : null
   }
-  /** Masks the attributes of a serialized tree (iterative: DOM depth is unbounded). */
-  function walk(root: SNode | undefined): void {
+  /** Masks the attributes of a serialized tree (iterative: DOM depth is unbounded) and counts its nodes. */
+  function walk(root: SNode | undefined): number {
     const st = root ? [root] : []
+    let c = 0
     while (st.length) {
       const n = st.pop()!
+      c++
       if (n.type === 2 && n.attributes) fix(n.attributes, el(n.id), false)
-      if (n.childNodes) for (const c of n.childNodes) st.push(c)
+      if (n.childNodes) for (const k of n.childNodes) st.push(k)
     }
+    return c
   }
   /** Attribute values and the page URL leave the browser only through here (rrweb has no hook for either). */
   function maskEvent(ev: RrwebEvent): void {
@@ -71,12 +82,14 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
       attributes?: { id: number; attributes: Record<string, unknown> }[]
     } | null
     if (!d) return
+    let n = 0
     if (ev.type === 4 && d.href) d.href = maskUrl(d.href).url // meta: the page URL, query values masked
-    else if (ev.type === 2) walk(d.node)
+    else if (ev.type === 2) n = walk(d.node)
     else if (ev.type === 3 && d.source === 0) {
-      if (d.adds) for (const a of d.adds) walk(a.node)
+      if (d.adds) for (const a of d.adds) n += walk(a.node)
       if (d.attributes) for (const m of d.attributes) fix(m.attributes, el(m.id), true)
     }
+    check.seen(ev.type, n)
   }
   const limit = createLimit((attributes) => {
     try {
@@ -150,6 +163,25 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
     }, ms)
   }
 
+  const check = createCheckout(() => {
+    if (live && !hid && total < PAGE_MAX / 2)
+      try {
+        record.takeFullSnapshot(true) // meta + full snapshot through emit, as at the start
+      } catch (e) {
+        api.report('replay.snap', e)
+      }
+  })
+
+  /** `$hidden` / `$visible` (custom events) in the stream when the tab hides or comes back, as PostHog's "window hidden"
+   *  / "window visible": the player skips the hours a hidden tab shows one frozen frame. */
+  function mark(): void {
+    const h = document.visibilityState === 'hidden'
+    if (h !== hid && live) {
+      hid = h
+      emit({ type: 5, timestamp: Date.now(), data: { tag: h ? '$hidden' : '$visible', payload: {} } }, true)
+    }
+  }
+
   const stop = record({
     ...replayOptions(api.level, extraMask, validSelectors(api.block)),
     emit: (e) => {
@@ -164,6 +196,16 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
       return true
     },
   })
+  mark() // started hidden, or back after a hide that stopped the last recording
+  const vis = (): void => {
+    try {
+      mark()
+    } catch (e) {
+      api.report('replay.mark', e)
+    }
+  }
+  document.addEventListener('visibilitychange', vis)
+  const every = setInterval(check.tick, CHECKOUT_MS)
   // console and network: both the site (remote config, read again on every line: a later config turns it off) and the
   // page (init options) must allow each
   let ins: InspectHandle | null = null
@@ -208,16 +250,44 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
     )
   return {
     flush() {
-      limit.drain() // a flush from outside is a pagehide or a hide: what's held goes with it
+      limit.drain() // a flush from outside is a pagehide or a hide: what's held goes with it, and the hide's marker
+      mark()
       flush()
     },
     stop() {
+      document.removeEventListener('visibilitychange', vis)
+      clearInterval(every)
       limit.drain()
       if (ins) ins.stop() // finished requests waiting for their timings go out with this last chunk
       ins = null
       live = false
       if (stop) stop()
       flush()
+    },
+  }
+}
+
+/** When to take a fresh full snapshot. `seen`: each event the recorder emits, with the nodes it carries (a full
+ *  snapshot's, a mutation's adds); `tick`: every CHECKOUT_MS. `take` checks what it can't (the tab visible, the budget). */
+export function createCheckout(take: () => void): { seen: (type: number, n: number) => void; tick: () => void } {
+  let nodes = 0 // in the last full snapshot
+  let added = 0 // since the first; -1 once the snapshot after the first burst is on its way
+  let changed = false // anything happened since the last full snapshot
+  return {
+    seen(type, n) {
+      if (type === 2) {
+        nodes = n
+        changed = false
+      } else if (type === 3) {
+        changed = true
+        if (added >= 0 && (added += n) > nodes) {
+          added = -1
+          setTimeout(take, GROWN_MS)
+        }
+      }
+    },
+    tick() {
+      if (changed) take()
     },
   }
 }

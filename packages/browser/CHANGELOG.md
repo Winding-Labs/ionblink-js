@@ -1,5 +1,24 @@
 # Changelog: ionblink-js
 
+## Unreleased
+
+From comparing IonBlink's replays with PostHog's on Winding's own sites (2026-12-03):
+
+- Replay marks hidden time: a Custom event `$hidden` when the tab hides (in the chunk the hide sends, by beacon) and
+  `$visible` when it's back, also at the start of the recording that follows a hide long enough to pause replay
+  (60 s). The player showed one frozen frame for the rest of a Dozer visit of 89 minutes with ~33 s visible. Wire
+  format in PROTOCOL.md.
+- Replay takes a fresh full snapshot once, 1 s after the first burst of mutations that outgrows the first snapshot,
+  and every 5 minutes while the tab is visible and something happened (until half the page budget is used). IonRift's
+  first snapshot was its 32-node HTML shell; the chunk with React's first render never arrived, and 165 s played blank.
+- Replay starts sooner: the replay chunk loads right after the page's load event (or 3 s into the page), no longer
+  also waiting for an idle moment (up to 3 s more on a busy page), and a fresh cached config that records everyone,
+  on a page that sets no replay options, loads it alongside the extras chunk instead of after it. A local throttled
+  run (Slow 4G, 4x CPU, the SDK added after the load event as ePlan does) sent the first replay chunk ~0.3 s sooner on
+  a first visit and ~0.4 s sooner for a returning visitor whose chunks aren't cached (a new release).
+- Core 10,906 -> 10,940 bytes brotli (budget unchanged), extras chunk 8,741 -> 8,659, replay chunk 24,562 -> 24,790
+  (budget 24.25 KB), npm initial 11,386 -> 11,428 (budget 11.17 KB).
+
 ## 0.1.11 - 2026-12-03
 
 From watching IonBlink's replays of every Winding site next to PostHog's (2026-12-02/03):

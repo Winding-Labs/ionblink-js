@@ -502,6 +502,13 @@ export interface RrwebEvent {
   timestamp: number
 }
 
+/** The web recorder's visibility markers (ionblink-js, Unreleased): a Custom event (`type: 5`) `{ tag, payload: {} }`
+ *  when the tab hides (`$hidden`, in the chunk the hide sends) and when it's visible again (`$visible`). A recording
+ *  that starts hidden begins with `$hidden` after its full snapshot; one that starts after a hidden stop (replay
+ *  pauses 60 s into a hide) begins with `$visible`. A player skips from `$hidden` to the next `$visible` or the next
+ *  full snapshot; a `$visible` with no `$hidden` before it means nothing. */
+export type ReplayVisibilityTag = '$hidden' | '$visible'
+
 /** The console and network plugins' names (`data.plugin` of a type 6 event). */
 export const CONSOLE_PLUGIN = 'rrweb/console@1'
 export const NETWORK_PLUGIN = 'rrweb/network@1'

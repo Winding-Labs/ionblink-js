@@ -2,8 +2,9 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { gunzipSync } from 'node:zlib'
 import { createIonBlink } from '../src/core'
-import type { BasicBeacon, RemoteConfig, WebBatch } from '../src/protocol'
-import type { IonBlink, ReplayApi, ReplayStart } from '../src/types'
+import type { BasicBeacon, RemoteConfig, ReplayChunk, WebBatch } from '../src/protocol'
+import type { IonBlink, ReplayApi, ReplayStart, XStart } from '../src/types'
+import { fnv1a } from '../src/util'
 
 interface Sent {
   url: string
@@ -691,5 +692,60 @@ describe('replay controller (in the extras chunk)', () => {
     expect(ib.ids()!.session).not.toBe(first)
     expect([r.stops, r.loads]).toEqual([1, 2])
     expect(ib.state().replay.on).toBe(true)
+  })
+
+  test('the hide sends the recording’s $hidden marker in the same task; the return adds $visible', async () => {
+    config = { region_requires_consent: false, replay: { sample: 1 }, kill: false }
+    document.body.innerHTML = '<p>hello</p>'
+    const ib = make({}, undefined, () => import('../src/replay-npm').then((m) => m.start))
+    await tick(60)
+    expect(ib.state().replay).toEqual({ on: true })
+    const marks = () => [...beacons, ...posts].filter((b) => b.url.includes('lane=replay')).flatMap((b) => (b.body as ReplayChunk).replay).filter((e) => e.type === 5).map((e) => (e.data as { tag: string }).tag)
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+    try {
+      document.dispatchEvent(new Event('visibilitychange'))
+      // by beacon, or by the keepalive fetch already carrying it: a phone may kill a hidden tab without a pagehide
+      expect(marks()).toEqual(['$hidden'])
+    } finally {
+      delete (document as unknown as { visibilityState?: string }).visibilityState
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    await ib.flush()
+    expect(marks()).toEqual(['$hidden', '$visible'])
+  })
+
+  test('a cached config that records everyone loads the replay chunk alongside the extras chunk, not after it', async () => {
+    const start = (cached: Partial<RemoteConfig>, opts: Parameters<IonBlink['init']>[1] = {}) => {
+      const key = 'ib_pk_' + ('test' + ++keyN).padEnd(24, 'x')
+      localStorage.setItem('ib_cfg_' + fnv1a(key).toString(36), JSON.stringify({ t: Date.now(), c: cached }))
+      let loads = 0
+      let release: (s: XStart) => void = () => {}
+      const ib = createIonBlink({
+        dist: 'npm',
+        loadX: () => new Promise<XStart>((r) => (release = r)), // the extras chunk still on the wire
+        loadReplay: () => (loads++, Promise.reject(new Error('no replay in tests'))),
+      })
+      live.push(ib)
+      ib.consent('replay') // a returning visitor whose choice is stored (or no consent needed where they are)
+      ib.init(key, opts)
+      return { ib, loads: () => loads, x: () => import('../src/x').then((m) => release(m.start)) }
+    }
+    const a = start({ region_requires_consent: false, replay: { sample: 1 }, kill: false })
+    await tick(20)
+    expect(a.ib.state().mode).toBe('replay')
+    expect(a.loads()).toBe(1)
+    await a.x()
+    await tick(20)
+    expect(cfgFetches).toBe(0) // the cached config is fresh
+    // sampled at less than everyone, the page's own replay options, or replay off: the controller decides, after the
+    // extras chunk
+    for (const b of [
+      start({ region_requires_consent: false, replay: { sample: 0.5 }, kill: false }),
+      start({ region_requires_consent: false, replay: { sample: 1 }, kill: false }, { replay: { blockPaths: ['/nope/*'] } }),
+      start({ region_requires_consent: false, replay: { sample: 1, on: false }, kill: false }),
+    ]) {
+      await tick(20)
+      expect(b.loads()).toBe(0)
+    }
   })
 })

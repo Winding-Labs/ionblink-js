@@ -570,6 +570,8 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
   function loadX(): void {
     if (x || xLoad || mode === 'off') return
     xLoad = true
+    // a cached config records everyone and the page sets no replay options: the replay chunk loads alongside this one
+    if (mode === 'replay' && cfg && !killed && cfg.replay.on && cfg.replay.sample >= 1 && !o.replay) deps.loadReplay().then(null, () => {})
     Promise.resolve()
       .then(() => deps.loadX())
       .then(

@@ -148,6 +148,27 @@ batch without `hidden` means the visitor is back. Older SDKs never send it. Thei
 background sends `hidden: true` from its first batch: it hasn't been seen, so it hasn't left. Nothing is sent when
 nothing is queued at the hide (before the extras chunk loads, or with `$signals` turned off).
 
+**Visibility markers in the replay** (web, Unreleased). The recorder writes rrweb Custom events into the stream when
+the tab hides and when it's visible again, as PostHog's recorder writes "window hidden" / "window visible":
+
+```json
+{ "type": 5, "timestamp": 1764720000000, "data": { "tag": "$hidden", "payload": {} } }
+{ "type": 5, "timestamp": 1764720360000, "data": { "tag": "$visible", "payload": {} } }
+```
+
+`$hidden` is the last event of the chunk the hide itself sends (beaconed with the hide's events batch). Replay stops
+60 s into a hide and starts a new recording (meta and full snapshot) on return; that recording's first event after its
+full snapshot is `$visible`. A recording that starts in a hidden tab begins with `$hidden`. A player skips from
+`$hidden` to the next `$visible` (or the next full snapshot) instead of showing a frozen frame; a `$visible` with no
+`$hidden` before it means nothing. Older SDKs write neither.
+
+**More than one full snapshot per recording** (web, Unreleased). Besides the one at the start (and a new recording at
+a rotation, a sign-in as another person, a masking change or a return from the back/forward cache), the recorder
+takes a fresh meta and full snapshot (rrweb's checkout, in a chunk of its own) once, 1 s after the first mutations
+that add more nodes than the first snapshot had (an app shell, then its first render), and every 5 minutes while the
+tab is visible and something happened, until half the page's replay budget is used. A player starts from the latest
+full snapshot it has, so a lost chunk blanks the replay until the next one, not for the rest of the page.
+
 ## Phone replays (`ionblink-react-native`)
 
 The same `ReplayChunk` on the same lane, so the rrweb player plays it unchanged. The frames are screenshots masked on

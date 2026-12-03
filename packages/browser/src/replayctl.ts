@@ -1,12 +1,12 @@
 // The replay controller: the gate (mode, kill switch, remote config, sampling, blocked paths, the page budget), loading
-// the replay chunk after the load event (or LOAD_WAIT_MS into the page) at idle, starting and stopping the recorder. It
+// the replay chunk after the load event (or LOAD_WAIT_MS into the page), starting and stopping the recorder. It
 // ships in the extras chunk, not the core: replay doesn't start while the page loads, and the extras chunk loads at
 // boot, so the core stays small and replay starts no later. The core keeps the replay state (it goes into every batch's context) and calls in here
 // through XHandle.replay. Until the extras chunk arrives replay is off, so stopping needs nothing from here.
 
 import type { RemoteConfig, ReplayOffReason } from './protocol'
 import type { ReplayHandle, ReplayHost, ReplayStart, XApi } from './types'
-import { fnv1a, guard, idle, now, report } from './util'
+import { fnv1a, guard, now, report } from './util'
 
 const arr = (v: unknown): string[] => (Array.isArray(v) ? v : [])
 
@@ -18,7 +18,8 @@ const glob = (g: string): RegExp => new RegExp('^' + g.split('*').map((s) => s.r
 const LOAD_WAIT_MS = 3000
 
 /** After the page's load event, or LOAD_WAIT_MS into the page at most: replay doesn't compete with a page loading at a
- *  normal pace, and a slow one still records. */
+ *  normal pace, and a slow one still records. Then at once, not at idle: requestIdleCallback held the chunk back up to 3 s
+ *  more on a busy page, and short visits on slow phones got no recording (ePlan, 2026-12-03). */
 const afterLoad = (fn: () => void): void => {
   if (document.readyState === 'complete') return fn()
   let n = 0
@@ -69,8 +70,8 @@ export function createReplay(api: XApi): ReplayHost {
     if (g === 'wait') return
     if (g) return off(g)
     loading = true
-    afterLoad(() => idle(
-      guard('replay.idle', () => {
+    afterLoad(
+      guard('replay.go', () => {
         Promise.resolve().then(() => api.loadReplay()).then(
           guard('replay.start', (start: ReplayStart) => {
             loading = false
@@ -123,7 +124,7 @@ export function createReplay(api: XApi): ReplayHost {
           },
         )
       }),
-    ))
+    )
   }
 
   function stop(reason?: ReplayOffReason): void {
