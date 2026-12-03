@@ -7,7 +7,7 @@
 import { record } from '@rrweb/record'
 import { LIMITS, type ReplayOffReason, type RrwebEvent } from './protocol'
 import type { InspectHandle, InspectStart, ReplayApi, ReplayHandle } from './types'
-import { maskAttrsFn, publicPaths, replayOptions, validSelectors } from './mask'
+import { inliner, maskAttrsFn, publicPaths, replayOptions, validSelectors } from './mask'
 import { maskUrl, scrub, seg } from './scrub'
 
 /** Raw size estimate per chunk: a full snapshot alone fills one. Gzip usually lands under the 60 KB batch cap, and the
@@ -47,7 +47,16 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
   if (CRAWLER.test(navigator.userAgent)) return 'crawler'
   if (document.getElementsByTagName('*').length > MAX_ELEMENTS) return 'dom_too_large'
   const extraMask = validSelectors(api.mask)
-  const fix = maskAttrsFn(api.level, extraMask, publicPaths(api.opts && api.opts.publicImages, location.origin))
+  // an image inlined once it loads (mask.ts inliner) goes as its own src change, already masked
+  const inl = inliner(api.opts && api.opts.inlineImages, api.level, extraMask, validSelectors(api.block), (img, src) => {
+    const id = record.mirror.getId(img)
+    try {
+      if (id > 0) emit({ type: 3, timestamp: Date.now(), data: { source: 0, adds: [], removes: [], texts: [], attributes: [{ id, attributes: { src, srcset: null } }] } } as RrwebEvent, true)
+    } catch (e) {
+      api.report('replay.inline', e)
+    }
+  })
+  const fix = maskAttrsFn(api.level, extraMask, publicPaths(api.opts && api.opts.publicImages, location.origin), inl)
   const el = (id: number): Element | null => {
     const n = record.mirror.getNode(id) as Node | null
     return n && n.nodeType === 1 ? (n as Element) : null

@@ -186,6 +186,79 @@ export function publicPaths(list: unknown, origin: string): ((u: URL) => boolean
   return res.length ? (u) => res.some((r) => r.test(u.origin + u.pathname)) : undefined
 }
 
+/** Inlined image bytes per page load (`used` across restarts; ≤ 2.5% of replay.ts's 20 MB page budget), and at most
+ *  `one` bytes and 128 px on the long side for one image. */
+export const INLINE = { max: 512 * 1024, one: 16 * 1024, used: 0 }
+
+/** A loaded image's pixels as a WebP data URL (PNG where the browser can't encode WebP), drawn at most 128 px on the
+ *  long side and at most twice its rendered size; '' when it can't be read (a cross-origin redirect taints the canvas)
+ *  or is over a cap. */
+function pixels(img: HTMLImageElement): string {
+  const w = img.naturalWidth
+  const h = img.naturalHeight
+  const s = Math.min(1, 128 / Math.max(w, h), (2 * Math.max(img.width, img.height) || 128) / Math.max(w, h))
+  try {
+    const c = img.ownerDocument.createElement('canvas')
+    c.width = Math.ceil(w * s)
+    c.height = Math.ceil(h * s)
+    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
+    const d = c.toDataURL('image/webp', 0.8)
+    if (/^data:image\/(webp|png);base64,/.test(d) && d.length <= INLINE.one && INLINE.used + d.length <= INLINE.max) {
+      INLINE.used += d.length
+      return d
+    }
+  } catch (e) {
+    // tainted or no 2D canvas: the URL stays
+  }
+  return ''
+}
+
+/** `replay.inlineImages` (default off): for an `<img>` on the page's own origin whose path matches one of the page's
+ *  patterns (publicPaths: the page's code only, never remote config), its pixels as a small data URL (pixels) once it
+ *  has loaded, so the player shows an image only the visitor's login can load. Never at the `text` level, inside a
+ *  masked or blocked region, or in typed content; a page's own `data:` or `blob:` image (an upload preview) never
+ *  matches, since only an http(s) URL on the origin can. Returns the data URL now, or '' and, when the image is still
+ *  loading, hands it to `late` once it has. */
+export function inliner(
+  list: unknown,
+  level: MaskLevel,
+  extraMask: string,
+  extraBlock: string,
+  late: (img: HTMLImageElement, d: string) => void,
+): ((el: Element | null) => string) | undefined {
+  const ok = publicPaths(list, location.origin)
+  if (!ok || level === 'text') return undefined
+  const hide = MASKED + extraMask + ',' + BLOCKED + extraBlock
+  const wait = new WeakSet<Element>()
+  const fits = (img: HTMLImageElement): boolean => {
+    try {
+      const up = img.parentElement
+      // a <picture>'s <source> would win over the inlined src in the player
+      return !(up && up.tagName === 'PICTURE') && !deep(img, hide) && !typed(img) && ok(new URL(img.currentSrc || img.src))
+    } catch (e) {
+      return false
+    }
+  }
+  return (el) => {
+    if (!el || el.tagName !== 'IMG' || !fits(el as HTMLImageElement)) return ''
+    const img = el as HTMLImageElement
+    if (img.complete && img.naturalWidth) return pixels(img)
+    if (!wait.has(img)) {
+      wait.add(img)
+      img.addEventListener(
+        'load',
+        () => {
+          wait.delete(img)
+          const d = fits(img) ? pixels(img) : ''
+          if (d) late(img, d)
+        },
+        { once: true },
+      )
+    }
+    return ''
+  }
+}
+
 /** A resource URL (img src): unchanged unless it carries PII; then the path is redacted segment by segment (a built
  *  asset's name kept) and each query value scrubbed, so most images still load in the player. `pub` says whether the
  *  URL is one the site marked public (`replay.publicImages`): there long ids stay in the path. */
@@ -228,8 +301,14 @@ const field = (el: Element | null): boolean =>
  *  serialized element's attributes through this: inline handlers, nonces and srcdoc dropped, links masked like page
  *  URLs, resource URLs scrubbed, field values masked like inputs (rrweb's maskAllInputs skips type=hidden), meta
  *  content masked (CSRF tokens, keys), data-* and label-like text masked like text nodes. `el` is the live element
- *  when rrweb's mirror has it; `mut` marks an attribute mutation, where null means "removed". */
-export function maskAttrsFn(level: MaskLevel, extraMask: string, pub?: (u: URL) => boolean): (a: Record<string, unknown>, el: Element | null, mut: boolean) => void {
+ *  when rrweb's mirror has it; `mut` marks an attribute mutation, where null means "removed". `inl` (inliner) gives an
+ *  image's pixels for its src, its srcset then dropped. */
+export function maskAttrsFn(
+  level: MaskLevel,
+  extraMask: string,
+  pub?: (u: URL) => boolean,
+  inl?: (el: Element | null) => string,
+): (a: Record<string, unknown>, el: Element | null, mut: boolean) => void {
   const text = maskTextFn(level, extraMask)
   const masked = MASKED + extraMask
   // public images: an <img>'s src, or a srcset (only <img> and <picture>'s <source> have one), outside every masked
@@ -237,6 +316,7 @@ export function maskAttrsFn(level: MaskLevel, extraMask: string, pub?: (u: URL) 
   const pubOf = (el: Element | null, n: string): typeof pub =>
     pub && level !== 'text' && el && (n === 'srcset' || (n === 'src' && el.tagName === 'IMG')) && !deep(el, masked) ? pub : undefined
   return (a, el, mut) => {
+    const d = inl && (a.src || a.srcset) ? inl(el) : ''
     for (const k in a) {
       const v = a[k]
       if (typeof v !== 'string' || !v) continue // a removal, a style diff, or empty
@@ -260,6 +340,10 @@ export function maskAttrsFn(level: MaskLevel, extraMask: string, pub?: (u: URL) 
       }
       else if (n.indexOf('data-') === 0) a[k] = level === 'text' || deep(el, masked) ? stars(v) : UI_WORD.test(v) ? v : text(v, el as HTMLElement | null)
       else if (TEXT_ATTR.test(n)) a[k] = text(v, el as HTMLElement | null)
+    }
+    if (d) {
+      a.src = d
+      if (a.srcset) mut ? (a.srcset = null) : delete a.srcset
     }
   }
 }

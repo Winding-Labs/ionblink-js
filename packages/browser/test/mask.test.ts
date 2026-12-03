@@ -1,6 +1,6 @@
 // Masking never leaks a password, an email or a card number: not in autocapture, not in replay, not even a length.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { isSensitive, labelFor, looksSensitive, maskAttrsFn, maskInputFn, maskTextFn, publicPaths, replayOptions, SENSITIVE, textFor } from '../src/mask'
+import { INLINE, inliner, isSensitive, labelFor, looksSensitive, maskAttrsFn, maskInputFn, maskTextFn, publicPaths, replayOptions, SENSITIVE, textFor } from '../src/mask'
 import { SENSITIVE_CASES } from './cases'
 import { createAuto } from '../src/auto'
 import { start as startReplay } from '../src/replay'
@@ -379,5 +379,128 @@ describe('replay records no secret', () => {
     expect(json).not.toContain('Jane')
     expect(json).toContain('"title":"******** ** ****"')
     expect(json).toContain('"title":"Save changes"')
+  })
+})
+
+describe('replay.inlineImages', () => {
+  // production 2026-12-02: a web app's icons behind its API's auth (Burst's /api/icon/*, IonCipher's repo icons) were
+  // broken in every replay: the player loads images from another origin, without the visitor's cookies
+  const PX = 'data:image/webp;base64,' + 'U'.repeat(3000)
+  const proto = HTMLCanvasElement.prototype as unknown as Record<string, unknown>
+  const saved = { getContext: proto.getContext, toDataURL: proto.toDataURL }
+  let drawn: number[][] = []
+  let out = PX
+  afterEach(() => {
+    Object.assign(proto, saved)
+    INLINE.used = 0
+  })
+  /** A loaded image (happy-dom loads none) of natural w×h, rendered at rw×rh, on a canvas that gives `out`. */
+  function loaded(img: Element, w = 180, h = 180, rw = 24, rh = 24): HTMLImageElement {
+    for (const [k, v] of Object.entries({ complete: true, naturalWidth: w, naturalHeight: h, width: rw, height: rh }))
+      Object.defineProperty(img, k, { value: v, configurable: true })
+    return img as HTMLImageElement
+  }
+  function canvas(): void {
+    drawn = []
+    proto.getContext = function (this: HTMLCanvasElement) {
+      return { drawImage: (_i: unknown, _x: number, _y: number, w: number, h: number) => drawn.push([this.width, this.height, w, h]) }
+    }
+    proto.toDataURL = () => out
+  }
+  const ICON = 'https://shop.example.com/api/icon/acme.example?v=Zx81kQhiddenv4lueSecretToken123456'
+  const page = (inner: string) => {
+    document.body.innerHTML = inner
+    return (id: string) => document.getElementById(id)!
+  }
+  const rec = (el: Element, o: { level?: MaskLevel; mask?: string; block?: string; list?: unknown; late?: (i: HTMLImageElement, d: string) => void } = {}) => {
+    const a: Record<string, unknown> = { src: el.getAttribute('src'), srcset: el.getAttribute('srcset') || undefined }
+    if (!a.srcset) delete a.srcset
+    const inl = inliner('list' in o ? o.list : ['/api/icon/*'], o.level || 'inputs', o.mask || '', o.block || '', o.late || (() => {}))
+    maskAttrsFn(o.level || 'inputs', o.mask || '', undefined, inl)(a, el, false)
+    return a
+  }
+
+  test('a small same-origin image on a listed path goes as its pixels, downscaled; its srcset is dropped', () => {
+    canvas()
+    const $ = page(`<img id="i" src="${ICON}" srcset="${ICON} 2x">`)
+    expect(rec(loaded($('i')))).toEqual({ src: PX })
+    expect(drawn).toEqual([[48, 48, 48, 48]]) // twice its rendered 24 px, not its natural 180
+    expect(INLINE.used).toBe(PX.length)
+    loaded($('i'), 400, 200, 600, 300)
+    rec($('i'))
+    expect(drawn[1]).toEqual([128, 64, 128, 64]) // at most 128 px on the long side
+  })
+
+  test('off by default; never off the list, off the origin, masked, blocked, typed, at `text`, or in a <picture>', () => {
+    canvas()
+    const other = ICON.replace('shop.example.com', 'evil.example')
+    const $ = page(
+      `<img id="i" src="${ICON}"><img id="o" src="${other}"><img id="n" src="https://shop.example.com/api/me/photo.png">` +
+        `<div data-ib-mask><img id="m" src="${ICON}"></div><div class="ph-mask"><img id="pm" src="${ICON}"></div>` +
+        `<div class="secret"><img id="x" src="${ICON}"></div><div class="no"><img id="b" src="${ICON}"></div>` +
+        `<div contenteditable><img id="t" src="${ICON}"></div><picture><img id="p" src="${ICON}"></picture>`,
+    )
+    for (const id of ['i', 'o', 'n', 'm', 'pm', 'x', 'b', 't', 'p']) loaded($(id))
+    const url = (s: unknown) => typeof s == 'string' && s.indexOf('https://') === 0
+    expect(inliner(undefined, 'inputs', '', '', () => {})).toBeUndefined()
+    expect(inliner([], 'inputs', '', '', () => {})).toBeUndefined()
+    expect(url(rec($('i'), { list: undefined }).src)).toBe(true)
+    expect(url(rec($('i'), { level: 'text' }).src)).toBe(true)
+    expect(url(rec($('o')).src)).toBe(true)
+    expect(url(rec($('n')).src)).toBe(true)
+    expect(url(rec($('m')).src)).toBe(true)
+    expect(url(rec($('pm')).src)).toBe(true)
+    expect(url(rec($('x'), { mask: ',.secret' }).src)).toBe(true)
+    expect(url(rec($('b'), { block: ',.no' }).src)).toBe(true)
+    expect(url(rec($('t')).src)).toBe(true)
+    expect(url(rec($('p')).src)).toBe(true)
+    expect(drawn).toEqual([])
+    expect(rec($('i')).src).toBe(PX) // the control
+  })
+
+  test("a page's own data: or blob: image (an upload preview) never goes, whatever the list says", () => {
+    canvas()
+    const $ = page('<img id="d" src="data:image/png;base64,AAAA"><img id="u" src="blob:https://shop.example.com/1f0e">')
+    for (const id of ['d', 'u']) {
+      loaded($(id))
+      expect(rec($(id), { list: ['/**'] }).src).toBe('')
+    }
+    expect(drawn).toEqual([])
+  })
+
+  test('the byte caps hold: one image at most 16 KB, a page load at most 512 KB', () => {
+    canvas()
+    const $ = page(`<img id="i" src="${ICON}">`)
+    loaded($('i'))
+    out = 'data:image/webp;base64,' + 'U'.repeat(INLINE.one)
+    expect(rec($('i')).src).not.toBe(out)
+    out = PX
+    let n = 0
+    while (rec($('i')).src === PX) n++
+    expect(n).toBe(Math.floor(INLINE.max / PX.length))
+    expect(INLINE.used).toBeLessThanOrEqual(INLINE.max)
+    // a tainted canvas (a redirect to another origin) or an encoder that gives something else: the URL stays
+    INLINE.used = 0
+    proto.toDataURL = () => {
+      throw new Error('SecurityError')
+    }
+    expect(rec($('i')).src).not.toMatch(/^data:/)
+    proto.toDataURL = () => 'data:image/svg+xml,<svg/>'
+    expect(rec($('i')).src).not.toMatch(/^data:/)
+  })
+
+  test('an image still loading goes once it has loaded, checked again then', () => {
+    canvas()
+    const $ = page(`<img id="i" src="${ICON}"><div id="w"><img id="j" src="${ICON}"></div>`)
+    const got: [string, string][] = []
+    const late = (img: HTMLImageElement, d: string) => got.push([img.id, d])
+    expect(rec($('i'), { late }).src).toMatch(/^https:/)
+    expect(rec($('j'), { late }).src).toMatch(/^https:/)
+    loaded($('i'))
+    loaded($('j'))
+    $('w').setAttribute('data-ib-mask', '') // masked while it loaded
+    $('i').dispatchEvent(new Event('load'))
+    $('j').dispatchEvent(new Event('load'))
+    expect(got).toEqual([['i', PX]])
   })
 })

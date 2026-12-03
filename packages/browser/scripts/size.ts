@@ -26,7 +26,10 @@
 //                                    text when CSSOM wrote a var() shorthand back empty (css.ts), and a chunk within 2 s
 //                                    of a click or typing: 23,795 -> 24,086; 23.6 -> 24 for the per-element limit on
 //                                    attribute changes (100, then 10 a second: a JS animation used the 20 MB page budget
-//                                    in 136 s; held changes never out of order) and SVG <use href="#id"> kept: 24,086 -> ~24,565
+//                                    in 136 s; held changes never out of order) and SVG <use href="#id"> kept: 24,086 -> ~24,565;
+//                                    24 -> 24.4 (2026-12-02) for `replay.inlineImages` (an image behind the site's login, on
+//                                    a listed same-origin path, recorded as a small data URL once loaded; caps, the mask-
+//                                    and block-aware gate, the late src change): 24,562 -> 24,961
 //   inspector chunk       ≤ 4 KB     console and network capture; loaded by the replay chunk only for a recording the site
 //                                    turned it on for
 //   snippet               ≤ 0.3 KB   inline
@@ -90,7 +93,7 @@ const core = (): string =>
 const rows: [string, number, number, number][] = [
   ['core (dist/v1.js, hashes zeroed)', br(core()), gz(core()), 10.69 * 1024],
   [`extras chunk (dist/${xf})`, br(file(xf)), gz(file(xf)), 8.56 * 1024],
-  [`replay chunk (dist/${rf})`, br(file(rf)), gz(file(rf)), 24 * 1024],
+  [`replay chunk (dist/${rf})`, br(file(rf)), gz(file(rf)), 24.4 * 1024],
   [`inspector chunk (dist/${inf})`, br(file(inf)), gz(file(inf)), 4 * 1024],
   ['snippet (dist/snippet.min.js)', br(file('snippet.min.js')), gz(file('snippet.min.js')), 0.3 * 1024],
   ['npm initial (consumer bundle)', npmInitial, npmInitialGz, Math.round(11.14 * 1024)], // 11.00 -> 11.10 for headers() (verified identities, 2026-12-01); 11.12: 0.1.9 offline queue for big chunks; 11.14: the two-digit patch version (0.1.10)

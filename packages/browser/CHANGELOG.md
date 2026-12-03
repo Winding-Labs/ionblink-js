@@ -1,5 +1,18 @@
 # Changelog: ionblink-js
 
+## Unreleased
+
+- `replay.inlineImages` (off by default): same-origin path patterns, like `publicImages`, of images only the visitor's
+  login can load. The player loads images without the visitor's cookies, so an icon behind the site's API auth was
+  broken in every replay (Burst's `/api/icon/*`: 21–41 of 27–43 images a frame; IonCipher's repo icons). Once such an
+  `<img>` has loaded, its pixels go in place of its URL as a WebP data URL (PNG in Safari), at most 128 px on the long
+  side and twice its rendered size, at most 16 KB an image and 512 KB a page load; an image still loading goes as its
+  own src change when it has. Never at the `text` level, inside masked or blocked regions or typed content, inside a
+  `<picture>`, or off the page's origin; a page's own `data:` and `blob:` images stay blocked as upload previews. Only
+  the page's code can set it, never remote config. Signed URLs keep their signature scrubbed (a credential); a site
+  lists their path here instead if their pixels may be recorded.
+- Replay chunk 24,562 -> ~24,961 bytes brotli (budget 24 -> 24.4 KB).
+
 ## 0.1.11 - 2026-12-03
 
 From watching IonBlink's replays of every Winding site next to PostHog's (2026-12-02/03):
