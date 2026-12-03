@@ -845,7 +845,7 @@ describe('replay controller (in the extras chunk)', () => {
     config = { region_requires_consent: false, replay: { sample: 1 }, kill: false }
     document.body.innerHTML = '<p>hello</p>'
     const ib = make({}, undefined, () => import('../src/replay-npm').then((m) => m.start))
-    await tick(60)
+    for (let i = 0; i < 100 && !ib.state().replay.on; i++) await tick(20) // the first import of rrweb can take a while
     expect(ib.state().replay).toEqual({ on: true })
     const marks = () => [...beacons, ...posts].filter((b) => b.url.includes('lane=replay')).flatMap((b) => (b.body as ReplayChunk).replay).filter((e) => e.type === 5).map((e) => (e.data as { tag: string }).tag)
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
@@ -895,4 +895,41 @@ describe('replay controller (in the extras chunk)', () => {
       expect(b.loads()).toBe(0)
     }
   })
+
+  test('a recorder that threw, or a chunk that didn’t load, is not tried again at every tab switch', async () => {
+    config = { region_requires_consent: false, replay: { sample: 1 }, kill: false }
+    const toggle = () => {
+      for (const v of ['hidden', 'visible']) {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => v })
+        document.dispatchEvent(new Event('visibilitychange'))
+      }
+      delete (document as unknown as { visibilityState?: string }).visibilityState
+    }
+    let starts = 0
+    const throwing = () => Promise.resolve(((() => {
+      starts++
+      throw new Error('no MutationObserver')
+    }) as unknown) as ReplayStart)
+    const a = make({}, undefined, throwing)
+    await tick(40)
+    expect(a.state().replay).toEqual({ on: false, off_reason: 'unsupported' })
+    toggle()
+    toggle()
+    window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true })) // back from the bfcache
+    await tick(40)
+    expect(starts).toBe(1)
+    expect(a.state().replay).toEqual({ on: false, off_reason: 'unsupported' })
+    a.consent('off')
+
+    let loads = 0
+    const failing = () => (loads++, Promise.reject(new Error('blocked')))
+    const b = make({}, undefined, failing)
+    await tick(40)
+    expect(b.state().replay).toEqual({ on: false, off_reason: 'load_failed' })
+    toggle()
+    toggle()
+    await tick(40)
+    expect(loads).toBe(1)
+  })
 })
+

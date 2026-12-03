@@ -8,9 +8,14 @@ From comparing IonBlink's replays with PostHog's on Winding's own sites (2026-12
   `$visible` when it's back, also at the start of the recording that follows a hide long enough to pause replay
   (60 s). The player showed one frozen frame for the rest of a Dozer visit of 89 minutes with ~33 s visible. Wire
   format in PROTOCOL.md.
-- Replay takes a fresh full snapshot once, 1 s after the first burst of mutations that outgrows the first snapshot,
-  and every 5 minutes while the tab is visible and something happened (until half the page budget is used). IonRift's
-  first snapshot was its 32-node HTML shell; the chunk with React's first render never arrived, and 165 s played blank.
+- Replay takes a fresh full snapshot once, 1 s after the first burst of mutations that outgrows the first snapshot
+  (in the page load's first recording, within its first 30 s), and every 5 minutes while the tab is visible and the
+  visitor clicked, typed or scrolled since the last one (a ticking clock or a carousel alone doesn't count), until half
+  the page budget is used, counting each full snapshot at its real length. IonRift's first snapshot was its 32-node HTML
+  shell; the chunk with React's first render never arrived, and 165 s played blank.
+- A recording restarted in a hidden tab (a masking change, another person signing in) starts with `$hidden` too.
+- Replay that stopped for good on a page (the recorder threw, declined as a crawler or for a DOM too large, its chunk
+  didn't load, or the page budget) is no longer tried again at each tab switch or back/forward-cache return.
 - Replay starts sooner: the replay chunk loads right after the page's load event (or 3 s into the page), no longer
   also waiting for an idle moment (up to 3 s more on a busy page), and a fresh cached config that records everyone,
   on a page that sets no replay options, loads it alongside the extras chunk instead of after it. A local throttled

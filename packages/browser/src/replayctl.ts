@@ -30,7 +30,9 @@ const afterLoad = (fn: () => void): void => {
 
 export function createReplay(api: XApi): ReplayHost {
   let loading = false // a stop while the chunk loads must not allow a second load
-  let budget = false // the recorder hit the page budget: not again on this page
+  // not again on this page: the recorder hit the page budget, threw, declined (crawler, DOM too large) or its chunk
+  // didn't load. Each tab switch would otherwise try again (and report or add a script tag again)
+  let dead: ReplayOffReason | '' = ''
   // config is in and the mode isn't replay: waiting for the visitor's consent (or they chose less). A recording that
   // starts after that reads no requests from before it.
   const waits = (): boolean => {
@@ -55,7 +57,7 @@ export function createReplay(api: XApi): ReplayHost {
     // consent.ts sampledIn, inlined: importing it here would split a shared chunk into the page's first load
     if (fnv1a(s.sid) % 10000 >= Math.min(s.cfg.replay.sample, local) * 10000) return 'sampled_out'
     if (blocked(s.path)) return 'blocked_path'
-    if (budget) return 'budget'
+    if (dead) return dead
     return null
   }
 
@@ -98,7 +100,7 @@ export function createReplay(api: XApi): ReplayHost {
                 send: api.send,
                 every: api.every,
                 stop: (r) => {
-                  if (r === 'budget') budget = true
+                  if (r === 'budget') dead = r
                   stop(r)
                 },
                 report,
@@ -110,11 +112,11 @@ export function createReplay(api: XApi): ReplayHost {
                 fresh: !waited,
               })
             } catch (e) {
-              off('unsupported')
+              off((dead = 'unsupported'))
               report('replay.record', e)
               return
             }
-            if (typeof handle === 'string') return off(handle as ReplayOffReason) // the chunk declined: crawler, DOM too large
+            if (typeof handle === 'string') return off((dead = handle as ReplayOffReason)) // the chunk declined: crawler, DOM too large
             if (!api.rget().on) {
               handle.stop() // stopped while starting
               return
@@ -124,7 +126,7 @@ export function createReplay(api: XApi): ReplayHost {
           }),
           (e: unknown) => {
             loading = false
-            off('load_failed')
+            off((dead = 'load_failed'))
             report('replay.load', e)
           },
         )

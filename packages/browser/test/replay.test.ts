@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, setSystemTime, test } from 'bun:test'
 import { createCheckout, createLimit, start as startReplay } from '../src/replay'
 import { LIMITS, type RrwebEvent } from '../src/protocol'
 
@@ -166,6 +166,16 @@ describe('hidden and visible in the stream', () => {
     } finally {
       h.stop() // replay pauses 60 s into a hide
     }
+    // restarted while still hidden (a masking change, another person signing in, from a background tab): says so
+    const bg: RrwebEvent[][] = []
+    const h1 = rec(bg)
+    try {
+      h1.flush()
+      expect(bg.flat().map((e) => e.type)).toEqual([4, 2, 5])
+      expect(tags(bg)).toEqual(['$hidden'])
+    } finally {
+      h1.stop()
+    }
     delete (document as unknown as { visibilityState?: string }).visibilityState
     const next: RrwebEvent[][] = []
     const h2 = rec(next) // back: a new recording
@@ -184,7 +194,7 @@ describe('extra full snapshots', () => {
   // arrived, and 165 s played blank
   test('once, 1 s after the first burst that outgrows the first snapshot (an app shell, then its first render)', async () => {
     let took = 0
-    const c = createCheckout(() => void took++)
+    const c = createCheckout(() => void took++, true)
     c.seen(4, 0)
     c.seen(2, 32) // the shell
     c.seen(3, 10) // a spinner
@@ -199,6 +209,42 @@ describe('extra full snapshots', () => {
     await wait(1100)
     expect(took).toBe(1)
   }, 10000)
+
+  test('not in a later recording on the page (a restart), nor past 30 s into the first', async () => {
+    let took = 0
+    const later = createCheckout(() => void took++, false) // an SPA's restart: rotation, masking, sign-in
+    later.seen(2, 32)
+    later.seen(3, 400, 0)
+    const first = createCheckout(() => void took++, true)
+    first.seen(2, 32)
+    setSystemTime(new Date(Date.now() + 31000))
+    try {
+      first.seen(3, 400, 0)
+    } finally {
+      setSystemTime()
+    }
+    await wait(1100)
+    expect(took).toBe(0)
+  }, 10000)
+
+  test('the periodic one needs the visitor: a click, typing or a scroll, not a ticking clock or the mouse alone', () => {
+    let took = 0
+    const c = createCheckout(() => void took++, false)
+    c.seen(2, 100)
+    c.seen(3, 3, 0) // a clock or a carousel rewriting the DOM
+    c.seen(3, 0, 1) // the mouse moving
+    c.seen(3, 0, 6) // a touch moving
+    c.tick()
+    expect(took).toBe(0)
+    for (const src of [2, 3, 5]) {
+      c.seen(3, 0, src)
+      c.tick()
+      c.seen(2, 100) // the snapshot it took
+    }
+    expect(took).toBe(3)
+    c.tick()
+    expect(took).toBe(3)
+  })
 
   test('every 5 minutes while visible, when something happened; the snapshot goes in a chunk of its own', () => {
     document.body.innerHTML = '<button id="go">Go</button>'
@@ -234,6 +280,12 @@ describe('extra full snapshots', () => {
       setHidden(false)
       tick!()
       expect(fulls(chunks)).toBe(3)
+      // a snapshot counts at its real length, not 200 KB: a small page's periodic snapshots go on long past 50
+      for (let i = 0; i < 60; i++) {
+        go()
+        tick!()
+      }
+      expect(fulls(chunks)).toBe(63)
     } finally {
       h!.stop()
     }
