@@ -28,7 +28,7 @@ export function errInfo(e: unknown): { type: string; message: string; stack?: st
 
 export interface AutoCtx {
   level(): MaskLevel
-  capture(e: string, p: Props | object, t: number): void
+  capture(e: string, p: Props | object, t: number, active?: boolean): void
   /** Autocapture family switches (init options, remote config, kill switch). */
   on(kind: 'clicks' | 'forms' | 'errors'): boolean
   /** Time of the last page change (SPA navigation), for dead clicks. */
@@ -142,7 +142,7 @@ export function createAuto(ctx: AutoCtx): Auto {
     if (source) p.source = maskUrl(source).path.slice(0, 200)
     if (stack) p.stack = scrub(stack).slice(0, 2048)
     if (seen[k]! > 1) p.n = seen[k]
-    ctx.capture('$error', p, now())
+    ctx.capture('$error', p, now(), false) // passive: a page's timer can throw with nobody there
   }
 
   /** A field's type, label and name, never a value; a rich editor (contenteditable) is `editor`. Null for anything

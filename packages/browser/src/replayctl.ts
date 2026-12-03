@@ -1,12 +1,12 @@
 // The replay controller: the gate (mode, kill switch, remote config, sampling, blocked paths, the page budget), loading
-// the replay chunk after the load event (or LOAD_WAIT_MS into the page) at idle, starting and stopping the recorder. It
+// the replay chunk after the load event (or LOAD_WAIT_MS into the page), starting and stopping the recorder. It
 // ships in the extras chunk, not the core: replay doesn't start while the page loads, and the extras chunk loads at
 // boot, so the core stays small and replay starts no later. The core keeps the replay state (it goes into every batch's context) and calls in here
 // through XHandle.replay. Until the extras chunk arrives replay is off, so stopping needs nothing from here.
 
 import type { RemoteConfig, ReplayOffReason } from './protocol'
 import type { ReplayHandle, ReplayHost, ReplayStart, XApi } from './types'
-import { fnv1a, guard, idle, now, report } from './util'
+import { fnv1a, guard, now, report } from './util'
 
 const arr = (v: unknown): string[] => (Array.isArray(v) ? v : [])
 
@@ -18,7 +18,8 @@ const glob = (g: string): RegExp => new RegExp('^' + g.split('*').map((s) => s.r
 const LOAD_WAIT_MS = 3000
 
 /** After the page's load event, or LOAD_WAIT_MS into the page at most: replay doesn't compete with a page loading at a
- *  normal pace, and a slow one still records. */
+ *  normal pace, and a slow one still records. Then at once, not at idle: requestIdleCallback held the chunk back up to 3 s
+ *  more on a busy page, and short visits on slow phones got no recording (ePlan, 2026-12-03). */
 const afterLoad = (fn: () => void): void => {
   if (document.readyState === 'complete') return fn()
   let n = 0
@@ -29,7 +30,9 @@ const afterLoad = (fn: () => void): void => {
 
 export function createReplay(api: XApi): ReplayHost {
   let loading = false // a stop while the chunk loads must not allow a second load
-  let budget = false // the recorder hit the page budget: not again on this page
+  // not again on this page: the recorder hit the page budget, threw, declined (crawler, DOM too large) or its chunk
+  // didn't load. Each tab switch would otherwise try again (and report or add a script tag again)
+  let dead: ReplayOffReason | '' = ''
   // config is in and the mode isn't replay: waiting for the visitor's consent (or they chose less). A recording that
   // starts after that reads no requests from before it.
   const waits = (): boolean => {
@@ -54,23 +57,28 @@ export function createReplay(api: XApi): ReplayHost {
     // consent.ts sampledIn, inlined: importing it here would split a shared chunk into the page's first load
     if (fnv1a(s.sid) % 10000 >= Math.min(s.cfg.replay.sample, local) * 10000) return 'sampled_out'
     if (blocked(s.path)) return 'blocked_path'
-    if (budget) return 'budget'
+    if (dead) return dead
     return null
   }
 
   const off = (r: ReplayOffReason): void => api.rset({ on: false, off: r })
 
   let lvl = '' // the masking level the recording started at
+  // a tab nobody has seen yet (prerendered, or opened in the background and hidden since) would record the app's empty
+  // shell and nothing after it (IonRift, 2026-12-02): replay waits for the first time it's shown; events don't
+  let seen = false
+  for (const t of ['visibilitychange', 'prerenderingchange']) document.addEventListener(t, guard('replay', maybe))
   function maybe(): void {
     // the fresh config raised (or lowered) the level a cached one started the recording at: start again at the new one
     if (api.rget().on && lvl && lvl !== api.level()) stop()
     if (api.rget().on || loading) return
+    if (!(seen = seen || (document.visibilityState === 'visible' && !(document as { prerendering?: boolean }).prerendering))) return
     const g = gate()
     if (g === 'wait') return
     if (g) return off(g)
     loading = true
-    afterLoad(() => idle(
-      guard('replay.idle', () => {
+    afterLoad(
+      guard('replay.go', () => {
         Promise.resolve().then(() => api.loadReplay()).then(
           guard('replay.start', (start: ReplayStart) => {
             loading = false
@@ -92,7 +100,7 @@ export function createReplay(api: XApi): ReplayHost {
                 send: api.send,
                 every: api.every,
                 stop: (r) => {
-                  if (r === 'budget') budget = true
+                  if (r === 'budget') dead = r
                   stop(r)
                 },
                 report,
@@ -104,11 +112,11 @@ export function createReplay(api: XApi): ReplayHost {
                 fresh: !waited,
               })
             } catch (e) {
-              off('unsupported')
+              off((dead = 'unsupported'))
               report('replay.record', e)
               return
             }
-            if (typeof handle === 'string') return off(handle as ReplayOffReason) // the chunk declined: crawler, DOM too large
+            if (typeof handle === 'string') return off((dead = handle as ReplayOffReason)) // the chunk declined: crawler, DOM too large
             if (!api.rget().on) {
               handle.stop() // stopped while starting
               return
@@ -118,12 +126,12 @@ export function createReplay(api: XApi): ReplayHost {
           }),
           (e: unknown) => {
             loading = false
-            off('load_failed')
+            off((dead = 'load_failed'))
             report('replay.load', e)
           },
         )
       }),
-    ))
+    )
   }
 
   function stop(reason?: ReplayOffReason): void {

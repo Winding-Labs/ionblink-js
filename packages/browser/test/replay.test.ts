@@ -1,5 +1,5 @@
-import { describe, expect, test } from 'bun:test'
-import { createLimit, start as startReplay } from '../src/replay'
+import { describe, expect, setSystemTime, test } from 'bun:test'
+import { createCheckout, createLimit, start as startReplay } from '../src/replay'
 import { LIMITS, type RrwebEvent } from '../src/protocol'
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -95,6 +95,18 @@ describe('replay budget', () => {
     expect(released.at(-1)![0]!.attributes).toEqual({ class: 'a101' })
   })
 
+  test("one(id) sends what's held for an element now (an inlined image's late src then can't be overwritten)", () => {
+    const released: { id: number; attributes: Record<string, unknown> }[][] = []
+    const limit = createLimit((a) => void released.push(a))
+    for (let i = 1; i <= 101; i++) limit.pass(attrs(6, { src: 'https://shop.example.com/api/icon/' + i }, 1000))
+    limit.pass(attrs(7, { class: 'x' }, 1000))
+    expect(released.length).toBe(0)
+    limit.one(6)
+    expect(released).toEqual([[{ id: 6, attributes: { src: 'https://shop.example.com/api/icon/101' } }]])
+    limit.drain() // the held src never comes again, after the image
+    expect(released.flat().filter((a) => a.id === 6).length).toBe(1)
+  })
+
   test('a whole style string, then a diff: the string goes out before the diff is held', () => {
     const released: { id: number; attributes: Record<string, unknown> }[][] = []
     const limit = createLimit((a) => void released.push(a))
@@ -103,5 +115,179 @@ describe('replay budget', () => {
     limit.pass(attrs(5, { style: { width: '20px' } }, 1000))
     limit.drain()
     expect(released.map((r) => r[0]!.attributes.style)).toEqual(['color: red; width: 10px;', { width: '20px' }])
+  })
+})
+
+/** The recorder with its chunks collected. */
+function rec(chunks: RrwebEvent[][]) {
+  const h = startReplay({
+    level: 'inputs',
+    mask: [],
+    block: [],
+    send: (b) => void chunks.push(b),
+    every: () => LIMITS.replayFlushMs,
+    stop: () => {},
+    report: (w, e) => {
+      throw new Error(w + ': ' + String(e))
+    },
+    cfg: () => undefined,
+    opts: {},
+    fresh: true,
+  })
+  if (typeof h === 'string') throw new Error('replay declined: ' + h)
+  return h
+}
+const setHidden = (h: boolean) => {
+  if (h) Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+  else delete (document as unknown as { visibilityState?: string }).visibilityState
+  document.dispatchEvent(new Event('visibilitychange'))
+}
+const tags = (chunks: RrwebEvent[][]) => chunks.flat().filter((e) => e.type === 5).map((e) => (e.data as { tag: string }).tag)
+const fulls = (chunks: RrwebEvent[][]) => chunks.flat().filter((e) => e.type === 2).length
+
+describe('hidden and visible in the stream', () => {
+  // Dozer 2026-12-03: 89 minutes with ~33 s visible played as one frozen frame for the rest
+  test('the hide flush ends with $hidden; the return adds $visible; a recording that starts after a hidden stop says $visible', () => {
+    document.body.innerHTML = '<p>hi</p>'
+    const chunks: RrwebEvent[][] = []
+    const h = rec(chunks)
+    try {
+      expect(tags(chunks)).toEqual([]) // visible from the start: no marker
+      setHidden(true)
+      h.flush() // what the core does on the hide, before it beacons the queue
+      const last = chunks.at(-1)!.at(-1)!
+      expect(last).toMatchObject({ type: 5, data: { tag: '$hidden', payload: {} } })
+      expect(typeof last.timestamp).toBe('number')
+      setHidden(false)
+      h.flush()
+      expect(tags(chunks)).toEqual(['$hidden', '$visible'])
+      setHidden(true)
+      h.flush()
+    } finally {
+      h.stop() // replay pauses 60 s into a hide
+    }
+    // restarted while still hidden (a masking change, another person signing in, from a background tab): says so
+    const bg: RrwebEvent[][] = []
+    const h1 = rec(bg)
+    try {
+      h1.flush()
+      expect(bg.flat().map((e) => e.type)).toEqual([4, 2, 5])
+      expect(tags(bg)).toEqual(['$hidden'])
+    } finally {
+      h1.stop()
+    }
+    delete (document as unknown as { visibilityState?: string }).visibilityState
+    const next: RrwebEvent[][] = []
+    const h2 = rec(next) // back: a new recording
+    try {
+      h2.flush()
+      expect(next.flat().map((e) => e.type)).toEqual([4, 2, 5])
+      expect(tags(next)).toEqual(['$visible'])
+    } finally {
+      h2.stop()
+    }
+  })
+})
+
+describe('extra full snapshots', () => {
+  // IonRift 2026-12-03: the first snapshot was the app's 32-node shell, the chunk with React's first render never
+  // arrived, and 165 s played blank
+  test('once, 1 s after the first burst that outgrows the first snapshot (an app shell, then its first render)', async () => {
+    let took = 0
+    const c = createCheckout(() => void took++, true)
+    c.seen(4, 0)
+    c.seen(2, 32) // the shell
+    c.seen(3, 10) // a spinner
+    await wait(1100)
+    expect(took).toBe(0)
+    c.seen(3, 400) // the first render
+    expect(took).toBe(0) // not mid-burst
+    await wait(1100)
+    expect(took).toBe(1)
+    c.seen(2, 442) // the snapshot it took
+    c.seen(3, 5000) // a much bigger view later: the periodic snapshot covers it
+    await wait(1100)
+    expect(took).toBe(1)
+  }, 10000)
+
+  test('not in a later recording on the page (a restart), nor past 30 s into the first', async () => {
+    let took = 0
+    const later = createCheckout(() => void took++, false) // an SPA's restart: rotation, masking, sign-in
+    later.seen(2, 32)
+    later.seen(3, 400, 0)
+    const first = createCheckout(() => void took++, true)
+    first.seen(2, 32)
+    setSystemTime(new Date(Date.now() + 31000))
+    try {
+      first.seen(3, 400, 0)
+    } finally {
+      setSystemTime()
+    }
+    await wait(1100)
+    expect(took).toBe(0)
+  }, 10000)
+
+  test('the periodic one needs the visitor: a click, typing or a scroll, not a ticking clock or the mouse alone', () => {
+    let took = 0
+    const c = createCheckout(() => void took++, false)
+    c.seen(2, 100)
+    c.seen(3, 3, 0) // a clock or a carousel rewriting the DOM
+    c.seen(3, 0, 1) // the mouse moving
+    c.seen(3, 0, 6) // a touch moving
+    c.tick()
+    expect(took).toBe(0)
+    for (const src of [2, 3, 5]) {
+      c.seen(3, 0, src)
+      c.tick()
+      c.seen(2, 100) // the snapshot it took
+    }
+    expect(took).toBe(3)
+    c.tick()
+    expect(took).toBe(3)
+  })
+
+  test('every 5 minutes while visible, when something happened; the snapshot goes in a chunk of its own', () => {
+    document.body.innerHTML = '<button id="go">Go</button>'
+    const real = globalThis.setInterval
+    let tick: (() => void) | null = null
+    globalThis.setInterval = ((fn: () => void, ms: number) => {
+      if (ms === 5 * 60 * 1000) tick = fn
+      return real(() => {}, 1e9)
+    }) as typeof setInterval
+    const chunks: RrwebEvent[][] = []
+    let h: ReturnType<typeof rec>
+    try {
+      h = rec(chunks)
+    } finally {
+      globalThis.setInterval = real
+    }
+    const go = () => document.getElementById('go')!.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 5, clientY: 5 }))
+    try {
+      expect(tick).not.toBeNull()
+      tick!()
+      expect(fulls(chunks)).toBe(1) // nothing happened: no snapshot
+      go()
+      tick!()
+      expect(fulls(chunks)).toBe(2)
+      expect(chunks.at(-1)!.map((e) => e.type)).toEqual([4, 2]) // sent at once; the click went in the chunk before it
+      expect(chunks.at(-2)!.some((e) => e.type === 3)).toBe(true)
+      tick!()
+      expect(fulls(chunks)).toBe(2) // nothing since
+      go()
+      setHidden(true)
+      tick!()
+      expect(fulls(chunks)).toBe(2) // hidden: none
+      setHidden(false)
+      tick!()
+      expect(fulls(chunks)).toBe(3)
+      // a snapshot counts at its real length, not 200 KB: a small page's periodic snapshots go on long past 50
+      for (let i = 0; i < 60; i++) {
+        go()
+        tick!()
+      }
+      expect(fulls(chunks)).toBe(63)
+    } finally {
+      h!.stop()
+    }
   })
 })

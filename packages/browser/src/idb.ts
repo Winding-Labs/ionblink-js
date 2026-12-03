@@ -1,5 +1,7 @@
 // The offline queue: one IndexedDB database per site key, one object store of batches keyed by batch id (UUIDv7,
-// so key order is time order). Bounded to `max` records; the oldest go first. Memory only when IndexedDB is missing.
+// so key order is time order). Bounded to `max` records; the oldest go first, a replay chunk with a full snapshot last
+// (every chunk after it replays nothing without it, and it's the oldest of its recording). Memory only when IndexedDB
+// is missing.
 
 import type { QueueStore, StoredItem } from './transport'
 import { report } from './util'
@@ -35,6 +37,7 @@ export function openQueue(name: string, max = 50): QueueStore | null {
               report('idb.tx', tx.error)
               res(undefined)
             }
+            tx.onabort = () => res(undefined) // aborted (quota, the connection closing): never pending forever
           } catch (e) {
             report('idb.tx', e)
             res(undefined)
@@ -50,7 +53,15 @@ export function openQueue(name: string, max = 50): QueueStore | null {
           const k = s.getAllKeys()
           k.onsuccess = () => {
             const keys = k.result
-            for (let i = 0; i < keys.length - max; i++) s.delete(keys[i]!)
+            if (keys.length <= max) return
+            const v = s.getAll() as IDBRequest<StoredItem[]> // same order as the keys
+            v.onsuccess = () => {
+              const full = (i: number): number => {
+                const b = v.result[i]!.b
+                return +(b.lane === 'replay' && b.replay.some((e) => e.type === 2))
+              }
+              for (const i of keys.map((_, i) => i).sort((a, b) => full(a) - full(b) || a - b).slice(0, keys.length - max)) s.delete(keys[i]!)
+            }
           }
         }),
       )

@@ -7,10 +7,10 @@
 import { record } from '@rrweb/record'
 import { LIMITS, type ReplayOffReason, type RrwebEvent } from './protocol'
 import type { InspectHandle, InspectStart, ReplayApi, ReplayHandle } from './types'
-import { maskAttrsFn, publicPaths, replayOptions, validSelectors } from './mask'
+import { inliner, maskAttrsFn, publicPaths, replayOptions, validSelectors } from './mask'
 import { maskUrl, scrub, seg } from './scrub'
 
-/** Raw size estimate per chunk: a full snapshot alone fills one. Gzip usually lands under the 60 KB batch cap, and the
+/** Raw size estimate per chunk (a full snapshot always goes in one of its own, counted at its real length). Gzip usually lands under the 60 KB batch cap, and the
  *  core splits a bigger chunk before sending; a full snapshot is one event and can't be split, so a heavy page's goes
  *  as it is, and ingest writes it to R2 itself when it is over 120 KB (up to 2 MB as sent). */
 const CHUNK = 200 * 1024
@@ -32,6 +32,22 @@ const MAX_ELEMENTS = 15000
 const BURST = 100
 const RATE = 10
 const HOLD_MS = 1000
+/** A fresh full snapshot GROWN_MS after the first burst that adds more nodes than the page's snapshot had (only in the
+ *  page load's first recording, within GROWN_WITHIN ms of its start), and every CHECKOUT_MS while the tab is visible
+ *  and the visitor clicked, typed or scrolled since the last one (PostHog: 5 min), until half the page budget is used
+ *  (snapshots counted at their real length). A replay needs every chunk since its last full snapshot: IonRift's first
+ *  snapshot was its 32-node HTML shell, the chunk with React's first render never arrived, and all 165 s of the page
+ *  load played blank (2026-12-03). A ticking clock or a carousel alone doesn't count: an idle dashboard left open would
+ *  send a snapshot every 5 minutes. */
+const GROWN_MS = 1000
+const GROWN_WITHIN = 30000
+const CHECKOUT_MS = 5 * 60 * 1000
+/** rrweb's incremental sources that are the visitor: a click or tap (2), a scroll (3), typing (5). */
+const INPUT = [2, 3, 5]
+/** The stream's last visibility marker, across restarts on this page (replay stops 60 s into a hide, starts on return). */
+let hid = false
+/** No recording has started on this page yet (the first-burst snapshot is for the page load's first one). */
+let first = true
 
 /** rrweb's serialized node (rrweb-snapshot): type 2 is an element. */
 interface SNode {
@@ -47,19 +63,43 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
   if (CRAWLER.test(navigator.userAgent)) return 'crawler'
   if (document.getElementsByTagName('*').length > MAX_ELEMENTS) return 'dom_too_large'
   const extraMask = validSelectors(api.mask)
-  const fix = maskAttrsFn(api.level, extraMask, publicPaths(api.opts && api.opts.publicImages, location.origin))
+  // an image inlined once it loads (mask.ts inliner) goes as its own src change, already masked, after whatever the
+  // limit holds for it (a held src would otherwise come later and replace the image)
+  const inl = inliner(
+    api.opts && api.opts.inlineImages,
+    api.level,
+    extraMask,
+    validSelectors(api.block),
+    (img, src) => {
+      const id = record.mirror.getId(img)
+      try {
+        if (id > 0) {
+          limit.one(id)
+          inl!.n = src.length
+          emit({ type: 3, timestamp: Date.now(), data: { source: 0, adds: [], removes: [], texts: [], attributes: [{ id, attributes: { src, srcset: null } }] } } as RrwebEvent, true)
+        }
+      } catch (e) {
+        api.report('replay.inline', e)
+      }
+    },
+    () => live,
+  )
+  const fix = maskAttrsFn(api.level, extraMask, publicPaths(api.opts && api.opts.publicImages, location.origin), inl)
   const el = (id: number): Element | null => {
     const n = record.mirror.getNode(id) as Node | null
     return n && n.nodeType === 1 ? (n as Element) : null
   }
-  /** Masks the attributes of a serialized tree (iterative: DOM depth is unbounded). */
-  function walk(root: SNode | undefined): void {
+  /** Masks the attributes of a serialized tree (iterative: DOM depth is unbounded) and counts its nodes. */
+  function walk(root: SNode | undefined): number {
     const st = root ? [root] : []
+    let c = 0
     while (st.length) {
       const n = st.pop()!
+      c++
       if (n.type === 2 && n.attributes) fix(n.attributes, el(n.id), false)
-      if (n.childNodes) for (const c of n.childNodes) st.push(c)
+      if (n.childNodes) for (const k of n.childNodes) st.push(k)
     }
+    return c
   }
   /** Attribute values and the page URL leave the browser only through here (rrweb has no hook for either). */
   function maskEvent(ev: RrwebEvent): void {
@@ -71,12 +111,14 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
       attributes?: { id: number; attributes: Record<string, unknown> }[]
     } | null
     if (!d) return
+    let n = 0
     if (ev.type === 4 && d.href) d.href = maskUrl(d.href).url // meta: the page URL, query values masked
-    else if (ev.type === 2) walk(d.node)
+    else if (ev.type === 2) n = walk(d.node)
     else if (ev.type === 3 && d.source === 0) {
-      if (d.adds) for (const a of d.adds) walk(a.node)
+      if (d.adds) for (const a of d.adds) n += walk(a.node)
       if (d.attributes) for (const m of d.attributes) fix(m.attributes, el(m.id), true)
     }
+    check.seen(ev.type, n, d.source)
   }
   const limit = createLimit((attributes) => {
     try {
@@ -113,19 +155,21 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
     if (ev.type === 4 && buf.length) flush() // a new recording (meta + full snapshot) starts its own chunk
     const d = ev.data as { adds?: unknown[]; texts?: unknown[]; attributes?: unknown[] } | null
     if (!ready) {
+      if (inl) inl.n = 0
       maskEvent(ev)
       if (!limit.pass(ev)) return
     }
     buf.push(ev)
-    const est =
-      ev.type === 2
-        ? CHUNK
-        : ev.type === 6
-          ? 60 + JSON.stringify(d).length // a console line (≤ 2 KB) or a request
-          : 120 + (d && d.adds ? d.adds.length * 400 : 0) + (d && d.texts ? d.texts.length * 60 : 0) + (d && d.attributes ? d.attributes.length * 80 : 0)
-    bytes += est
-    total += est
-    if (bytes >= CHUNK) flush()
+    // a full snapshot (inlined images included), a console line (≤ 2 KB) or a request: as it will be sent
+    const real = ev.type === 2 || ev.type === 6
+    const est = real
+      ? 60 + JSON.stringify(d).length
+      : 120 + (d && d.adds ? d.adds.length * 400 : 0) + (d && d.texts ? d.texts.length * 60 : 0) + (d && d.attributes ? d.attributes.length * 80 : 0)
+    const img = inl && !real ? inl.n : 0 // inlined images' bytes (base64 barely compresses)
+    if (inl) inl.n = 0
+    bytes += est + img
+    total += est + img
+    if (ev.type === 2 || bytes >= CHUNK) flush()
     else {
       // a click, tap or typing goes soon, unless ingest asked the SDK to send less (flush_s raised the interval)
       const every = api.every()
@@ -150,6 +194,26 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
     }, ms)
   }
 
+  const check = createCheckout(() => {
+    if (live && !hid && total < PAGE_MAX / 2)
+      try {
+        record.takeFullSnapshot(true) // meta + full snapshot through emit, as at the start
+      } catch (e) {
+        api.report('replay.snap', e)
+      }
+  }, first)
+  first = false
+
+  /** `$hidden` / `$visible` (custom events) in the stream when the tab hides or comes back, as PostHog's "window hidden"
+   *  / "window visible": the player skips the hours a hidden tab shows one frozen frame. */
+  function mark(): void {
+    const h = document.visibilityState === 'hidden'
+    if (h !== hid && live) {
+      hid = h
+      emit({ type: 5, timestamp: Date.now(), data: { tag: h ? '$hidden' : '$visible', payload: {} } }, true)
+    }
+  }
+
   const stop = record({
     ...replayOptions(api.level, extraMask, validSelectors(api.block)),
     emit: (e) => {
@@ -164,6 +228,19 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
       return true
     },
   })
+  // a recording that starts hidden says so (a restart from a background tab: a masking change, another person), and
+  // one that starts after a hidden stop says it's back
+  if (document.visibilityState === 'hidden') hid = false
+  mark()
+  const vis = (): void => {
+    try {
+      mark()
+    } catch (e) {
+      api.report('replay.mark', e)
+    }
+  }
+  document.addEventListener('visibilitychange', vis)
+  const every = setInterval(check.tick, CHECKOUT_MS)
   // console and network: both the site (remote config, read again on every line: a later config turns it off) and the
   // page (init options) must allow each
   let ins: InspectHandle | null = null
@@ -208,10 +285,13 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
     )
   return {
     flush() {
-      limit.drain() // a flush from outside is a pagehide or a hide: what's held goes with it
+      limit.drain() // a flush from outside is a pagehide or a hide: what's held goes with it, and the hide's marker
+      mark()
       flush()
     },
     stop() {
+      document.removeEventListener('visibilitychange', vis)
+      clearInterval(every)
       limit.drain()
       if (ins) ins.stop() // finished requests waiting for their timings go out with this last chunk
       ins = null
@@ -222,15 +302,43 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
   }
 }
 
+/** When to take a fresh full snapshot. `seen`: each event the recorder emits, with the nodes it carries (a full
+ *  snapshot's, a mutation's adds) and its incremental source; `tick`: every CHECKOUT_MS. `burst`: watch for the first
+ *  burst (the page load's first recording only), for GROWN_WITHIN ms. `take` checks what it can't (the tab visible, the
+ *  budget). */
+export function createCheckout(take: () => void, burst: boolean): { seen: (type: number, n: number, source?: number) => void; tick: () => void } {
+  let nodes = 0 // in the last full snapshot
+  let added = 0 // since the first
+  let until = burst ? Date.now() + GROWN_WITHIN : 0 // 0 once the snapshot after the first burst is on its way (or none)
+  let input = false // the visitor clicked, typed or scrolled since the last full snapshot
+  return {
+    seen(type, n, source) {
+      if (type === 2) {
+        nodes = n
+        input = false
+      } else if (type === 3) {
+        if (INPUT.indexOf(source as number) >= 0) input = true
+        if (Date.now() < until && (added += n) > nodes) {
+          until = 0
+          setTimeout(take, GROWN_MS)
+        }
+      }
+    },
+    tick() {
+      if (input) take()
+    },
+  }
+}
+
 type Attrs = { id: number; attributes: Record<string, unknown> }
 
 /** The attribute-change limit (BURST, RATE, HOLD_MS). `pass` thins an event in place and says whether anything is
  *  left of it: only a change that is attributes alone is thinned (adds, removes and text keep the replay's tree whole).
  *  Once an element has something held, its later changes wait too, so they never go out of order; what's held is
  *  merged per element and handed to `release` within HOLD_MS, or first when a change that isn't thinned touches the
- *  element. `drain` hands over everything now (a flush at pagehide, the end); a full snapshot drops it (the snapshot
+ *  element (or `one` is called for it: an inlined image's late src). `drain` hands over everything now (a flush at pagehide, the end); a full snapshot drops it (the snapshot
  *  has the latest of everything). */
-export function createLimit(release: (a: Attrs[]) => void): { pass: (ev: RrwebEvent) => boolean; drain: () => void } {
+export function createLimit(release: (a: Attrs[]) => void): { pass: (ev: RrwebEvent) => boolean; drain: () => void; one: (id: number) => void } {
   let tokens = new Map<number, number[]>()
   let held = new Map<number, Record<string, unknown>>()
   let timer: ReturnType<typeof setTimeout> | 0 = 0
@@ -274,6 +382,7 @@ export function createLimit(release: (a: Attrs[]) => void): { pass: (ev: RrwebEv
   }
   return {
     drain,
+    one,
     pass(ev) {
       if (ev.type === 2) held = new Map()
       const d = ev.data as { source?: number; adds?: unknown[]; removes?: unknown[]; texts?: unknown[]; attributes?: Attrs[] } | null

@@ -53,6 +53,16 @@ export interface InitOptions {
      *  that carries PII, and query values are scrubbed as always. Off at the `text` level and inside masked regions.
      *  Only for images anyone may open: a private file's id in its path is how it's reached. */
     publicImages?: string[]
+    /** Path patterns, as for `publicImages`, of images on this page's origin whose pixels go into the recording: an
+     *  `<img>` that only the visitor's login can load (an icon behind your API's auth, a signed URL) is broken in the
+     *  player, which loads images from another origin without cookies. Once such an image has loaded, it is drawn to a
+     *  canvas at most 128 px on the long side and sent as a WebP data URL (PNG in Safari) of at most 16 KB in place of its
+     *  URL, once per URL; 256 KB at most per snapshot or change, 512 KB per page load. Off by default; at most 20; only
+     *  the page's code can set it. Never at the `text` level, inside masked or blocked regions, typed content or a
+     *  frame, with a `crossorigin` attribute, over 2 megapixels, or for a page's own `data:` or `blob:` image (an upload
+     *  preview), and never for an image that isn't on this origin. List icons and logos, not people's photos:
+     *  their pixels leave the browser. A signed URL's signature is still scrubbed from any URL that isn't inlined. */
+    inlineImages?: string[]
     /** Console lines in recorded sessions (log, info, warn, error, uncaught errors, unhandled rejections), masked and
      *  cut to 2,000 characters a line. Off unless the site turns it on in IonBlink (Settings, Sites); `false` keeps it
      *  off whatever the site says. */
@@ -165,7 +175,7 @@ export interface ReplayInputs {
 
 /** The replay controller (replayctl.ts, in the extras chunk), called by the core. */
 export interface ReplayHost {
-  /** Starts replay if the gate allows (after the load event or 3 s into the page, at idle). */
+  /** Starts replay if the gate allows (after the load event or 3 s into the page). */
   maybe(): void
   /** Stops recording; no reason means paused (resumes when the page is visible again). */
   stop(reason?: ReplayOffReason): void

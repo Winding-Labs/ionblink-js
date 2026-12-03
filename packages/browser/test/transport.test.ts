@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { gunzipSync, gzipSync } from 'node:zlib'
-import { backoff, createTransport, MAX_TRIES, type Outgoing, type QueueStore, type Res, type StoredItem, type TransportDeps } from '../src/transport'
+import { backoff, CONFIRM_MS, createTransport, MAX_TRIES, type Outgoing, type QueueStore, type Res, type StoredItem, type TransportDeps } from '../src/transport'
 import type { WebBatch } from '../src/protocol'
 
 let n = 0
@@ -11,6 +11,18 @@ function batch(events = 1, pad = 0): WebBatch {
     lane: 'events', mode: 'full',
     events: Array.from({ length: events }, (_, i) => ({ t: i, e: 'e' + i, p: pad ? { pad: 'x'.repeat(pad) } : undefined })) as WebBatch['events'],
   }
+}
+
+/** An in-memory offline queue, as IndexedDB holds it (a copy per put). */
+function memStore() {
+  const stored: Record<string, StoredItem> = {}
+  const store: QueueStore = {
+    put: (id, r) => (stored[id] = { ...r }),
+    del: (id) => delete stored[id],
+    all: async () => Object.values(stored),
+    clear: () => Object.keys(stored).forEach((k) => delete stored[k]),
+  }
+  return { store, stored }
 }
 
 /** A fake clock and network: `answer` decides each response; timers run when the test advances the clock. */
@@ -119,13 +131,7 @@ describe('transport', () => {
   })
 
   test(`gives up after ${MAX_TRIES} tries but leaves the batch in the offline queue`, async () => {
-    const stored: Record<string, StoredItem> = {}
-    const store: QueueStore = {
-      put: (id, r) => (stored[id] = r),
-      del: (id) => delete stored[id],
-      all: async () => Object.values(stored),
-      clear: () => Object.keys(stored).forEach((k) => delete stored[k]),
-    }
+    const { store, stored } = memStore()
     const h = harness({ store }, () => ({ status: 0 }))
     h.t.enqueue(batch())
     await h.settle()
@@ -224,8 +230,7 @@ describe('transport', () => {
   })
 
   test('a big chunk sent as a plain fetch (it dies with the page) also waits in the offline queue until it is through', async () => {
-    const stored: Record<string, StoredItem> = {}
-    const store: QueueStore = { put: (id, r) => (stored[id] = r), del: (id) => delete stored[id], all: async () => Object.values(stored), clear: () => {} }
+    const { store, stored } = memStore()
     const answers: (() => void)[] = []
     const keepalive: boolean[] = []
     const h = harness({
@@ -249,6 +254,131 @@ describe('transport', () => {
     for (const a of answers) a()
     await h.settle()
     expect(Object.keys(stored)).toEqual([]) // it got through after all: nothing to send again
+  })
+
+  /** A batch the browser's sendBeacon took (it answered true), and nothing on the wire. */
+  async function beaconed(over: Partial<TransportDeps> = {}) {
+    const m = memStore()
+    const h = harness({ store: m.store, ...over })
+    const b = batch(1, 10)
+    h.t.hold(true) // not sent by fetch before the page hides
+    h.t.enqueue(b)
+    h.t.beaconAll()
+    h.t.hold(false)
+    await h.settle()
+    return { ...m, h, b }
+  }
+
+  test('a beacon the browser took stays queued and in the offline queue, marked with its time, and is not sent again meanwhile', async () => {
+    const { h, b, stored } = await beaconed()
+    expect(h.beacons.map((x) => JSON.parse(x.body).batch)).toEqual([b.batch])
+    expect(stored[b.batch]!.s).toBe(1_000_000)
+    expect(h.t.stats().queued).toBe(1)
+    h.t.beaconAll()
+    h.t.enqueue(batch())
+    await h.advance(CONFIRM_MS - 1)
+    expect(h.beacons.length).toBe(1) // not beaconed twice
+    expect(h.sent.map((x) => x.b.batch)).not.toContain(b.batch) // and no 2xx confirms it
+    expect(stored[b.batch]).toBeDefined()
+  })
+
+  test('no freeze: CONFIRM_MS later the beacon is confirmed, gone from memory and the offline queue, never sent again', async () => {
+    const { h, b, stored } = await beaconed()
+    await h.advance(CONFIRM_MS)
+    expect(stored[b.batch]).toBeUndefined()
+    expect(h.t.stats().queued).toBe(0)
+    await h.advance(60_000)
+    expect(h.sent.length).toBe(0)
+  })
+
+  test('a freeze after the beacon, then back within 30 s: sent again by fetch with the same batch id, unmarked on disk', async () => {
+    const { h, b, stored } = await beaconed({ send: async (url, body) => (h.sent.push({ url, b: JSON.parse(body as string), size: 0, gz: false }), { status: 0 }), gzip: null })
+    await h.advance(1000)
+    dispatchEvent(new Event('freeze'))
+    await h.advance(CONFIRM_MS)
+    await h.settle()
+    expect(h.sent.map((x) => x.b.batch)).toEqual([b.batch])
+    expect(h.sent[0]!.b).toMatchObject({ batch: b.batch, seq: b.seq, session: b.session })
+    expect(stored[b.batch]).toEqual({ b: expect.objectContaining({ batch: b.batch }), c: 1_000_000, s: undefined }) // retried, no longer marked
+  })
+
+  test('a check that fires late (the page was suspended) sends the beacon again', async () => {
+    const { h, b, stored } = await beaconed()
+    await h.advance(3 * CONFIRM_MS)
+    await h.settle()
+    expect(h.sent.map((x) => x.b.batch)).toEqual([b.batch])
+    expect(stored[b.batch]).toBeUndefined() // through now
+  })
+
+  test('into the back/forward cache: Chrome freezes the page right after, and its beacons still count as delivered', async () => {
+    const { h, b, stored } = await beaconed()
+    dispatchEvent(Object.assign(new Event('pagehide'), { persisted: true }))
+    dispatchEvent(new Event('freeze'))
+    await h.advance(10 * 60_000) // back much later: the check runs late
+    await h.settle()
+    expect(h.sent.length).toBe(0)
+    expect(stored[b.batch]).toBeUndefined()
+  })
+
+  test('the check runs again while a beacon waits: a later round is confirmed on its own time', async () => {
+    const { h, b, stored } = await beaconed()
+    await h.advance(3000)
+    const c = batch()
+    h.t.hold(true)
+    h.t.enqueue(c)
+    h.t.beaconAll()
+    h.t.hold(false)
+    await h.advance(CONFIRM_MS - 3000)
+    expect(stored[b.batch]).toBeUndefined()
+    expect(stored[c.batch]!.s).toBe(1_003_000)
+    await h.advance(3000)
+    expect(stored[c.batch]).toBeUndefined()
+    expect(h.sent.length).toBe(0)
+  })
+
+  test('the next page load sends what a page left, a beacon it never confirmed included, with the same batch id', async () => {
+    const { store, stored } = memStore()
+    const b = batch(1, 10)
+    store.put(b.batch, { b, c: 1_000_000 - 60_000, s: 1_000_000 - 60_000 })
+    const h = harness({ store })
+    await h.t.restore()
+    await h.settle()
+    expect(h.sent.map((x) => x.b.batch)).toEqual([b.batch])
+    expect(stored[b.batch]).toBeUndefined()
+  })
+
+  test('offline: no beacon (the browser would take it and drop it); the offline queue keeps it and it goes once online', async () => {
+    const { store, stored } = memStore()
+    const h = harness({ store })
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false })
+    try {
+      const b = batch()
+      h.t.enqueue(b)
+      expect(stored[b.batch]).toBeDefined() // at once: a write at pagehide may never land
+      h.t.beaconAll()
+      await h.settle()
+      expect(h.beacons.length).toBe(0)
+      expect(h.sent.length).toBe(0)
+      expect(stored[b.batch]).toEqual({ b, c: 1_000_000, s: undefined })
+    } finally {
+      delete (navigator as unknown as { onLine?: boolean }).onLine
+    }
+    await h.t.pump() // the core pumps on 'online'
+    await h.settle()
+    expect(h.sent.length).toBe(1)
+    expect(Object.keys(stored)).toEqual([])
+  })
+
+  test('a full snapshot over the beacon cap stays queued and in the offline queue at pagehide', async () => {
+    const { store, stored } = memStore()
+    const h = harness({ store })
+    const snap = { ...batch(), lane: 'replay', mode: 'replay', replay: [{ type: 2, data: { pad: 'x'.repeat(70_000) }, timestamp: 1 }] } as unknown as Outgoing
+    h.t.hold(true)
+    h.t.enqueue(snap)
+    h.t.beaconAll()
+    expect(h.beacons.length).toBe(0) // over the 60 KB beacon cap
+    expect(stored[snap.batch]!.b.batch).toBe(snap.batch)
+    expect(h.t.stats().queued).toBe(1)
   })
 
   test('held transports send nothing until released', async () => {

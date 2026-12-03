@@ -1,5 +1,7 @@
 // Delivery: one request in flight per lane, gzip through CompressionStream when available, retry with backoff,
-// split on 413, stop on 401/403, sendBeacon when the page is hidden or left, and an offline queue that survives the page (IndexedDB).
+// split on 413, stop on 401/403, sendBeacon when the page is hidden or left (never offline), and an offline queue that
+// survives the page (IndexedDB). A beacon the browser took stays queued, marked, for CONFIRM_MS: delivered then unless
+// the page froze meanwhile (Android drops such beacons), else it goes again by fetch (ingest keeps one copy per batch id).
 // Everything environment-specific is injected so the logic is testable.
 
 import { LIMITS, type BatchAnswer, type ReplayChunk, type WebBatch } from './protocol'
@@ -19,6 +21,8 @@ export interface StoredItem {
   b: Outgoing
   /** created, ms */
   c: number
+  /** handed to sendBeacon at, ms (not yet confirmed: the next page load sends it again) */
+  s?: number
 }
 
 export interface QueueStore {
@@ -57,10 +61,18 @@ interface Item {
   /** The running send, so flush() can wait for it. */
   p?: Promise<void>
   stored: boolean
+  /** Handed to sendBeacon at, ms (`at` is Infinity meanwhile): confirmed, or sent again, CONFIRM_MS later. */
+  bt?: number
 }
 
 export const MAX_TRIES = 8
 export const MAX_AGE_MS = 24 * 60 * 60 * 1000
+/** A beacon counts as delivered this long after it when the page wasn't frozen meanwhile: no `freeze`, and the check
+ *  not late (within 2 × CONFIRM_MS). Android Chrome takes beacons offline or about to freeze and drops them (IonCipher,
+ *  2026-12-02: 16 events batches and 6 replay chunks, one with a restart's full snapshot). */
+export const CONFIRM_MS = 5000
+
+const offline = (): boolean => typeof navigator !== 'undefined' && navigator.onLine === false
 
 /** 2 s × 2^(n-1) with ±50% jitter, capped at 5 minutes; Retry-After wins when present. */
 export function backoff(tries: number, retryAfter?: number, random: () => number = Math.random): number {
@@ -74,7 +86,8 @@ export interface Transport {
   /** Sends what is due; resolves when this round's requests (and any already in flight) finish. Never rejects. */
   pump(): Promise<void>
   /** Page hidden or left: hand everything not already on the wire to sendBeacon, uncompressed; what the browser
-   *  refuses (over its keepalive quota, or over maxBody) goes to the offline queue and stays queued here. */
+   *  refuses (over its keepalive quota, or over maxBody), and everything while offline, goes to the offline queue and
+   *  stays queued here. What it takes stays in both, marked, until it is confirmed (CONFIRM_MS). */
   beaconAll(): void
   /** Re-queue batches a previous page left in the offline queue. */
   restore(): Promise<void>
@@ -109,10 +122,40 @@ export function createTransport(d: TransportDeps): Transport {
     if (i >= 0) q.splice(i, 1)
     if (it.stored && d.store) d.store.del(it.b.batch)
   }
-  const store = (it: Item): void => {
-    if (!d.store || it.stored) return
+  /** Into the offline queue, once; again with `s` when a beacon took it. */
+  const store = (it: Item, s?: number): void => {
+    if (!d.store || (it.stored && !s)) return
     it.stored = true
-    d.store.put(it.b.batch, { b: it.b, c: it.c })
+    d.store.put(it.b.batch, { b: it.b, c: it.c, s })
+  }
+
+  let froze = 0 // the last `freeze`
+  let cached = 0 // the last pagehide into the back/forward cache: Chrome freezes the page right after, and its beacons
+  // go from the browser
+  let checking = false
+  addEventListener('freeze', () => (froze = d.now()), true)
+  addEventListener('pagehide', (e) => (e as PageTransitionEvent).persisted && (cached = d.now()), true)
+  /** Each beacon CONFIRM_MS on: delivered (dropped here and on disk), or, after a freeze or a late check, sent again by
+   *  fetch and no longer marked on disk. Runs again while a beacon waits. */
+  function check(): void {
+    checking = false
+    const t = d.now()
+    let next = Infinity
+    for (const x of q.slice())
+      if (!x.bt) continue
+      else if (t - x.bt < CONFIRM_MS) next = Math.min(next, x.bt)
+      else if (cached >= x.bt || (froze < x.bt && t - x.bt <= 2 * CONFIRM_MS)) remove(x)
+      else {
+        x.bt = x.at = 0
+        x.stored = false
+        store(x)
+      }
+    if (next < Infinity) arm2(next + CONFIRM_MS - t)
+    void pump()
+  }
+  const arm2 = (ms: number): void => {
+    checking = true
+    d.schedule(check, ms)
   }
 
   function handle(it: Item, res: Res, size: number): void {
@@ -176,7 +219,7 @@ export function createTransport(d: TransportDeps): Transport {
         }
       }
       size = typeof body === 'string' ? body.length : body.byteLength
-      if (q.indexOf(it) < 0 || (size > maxBody && halve(it))) {
+      if (q.indexOf(it) < 0 || it.bt || (size > maxBody && halve(it))) {
         // beaconed at pagehide while compressing, or split: the halves go next, each under the cap
         it.flying = false
         busy[lane] = false
@@ -211,7 +254,7 @@ export function createTransport(d: TransportDeps): Transport {
 
   function pump(): Promise<void> {
     // offline: no attempts (and no retries used up) until the browser says it is back; the core pumps on 'online'
-    if (held || stopped || (typeof navigator !== 'undefined' && navigator.onLine === false)) return Promise.resolve()
+    if (held || stopped || offline()) return Promise.resolve()
     const t = d.now()
     const runs: Promise<void>[] = []
     for (const it of q) {
@@ -250,7 +293,9 @@ export function createTransport(d: TransportDeps): Transport {
   return {
     enqueue(b) {
       if (stopped) return
-      q.push({ b, c: d.now(), tries: 0, at: 0, flying: false, stored: false })
+      const it: Item = { b, c: d.now(), tries: 0, at: 0, flying: false, stored: false }
+      q.push(it)
+      if (offline()) store(it) // now: a write at pagehide may never land (Chromium, same-tab navigation)
       void pump()
     },
     pump,
@@ -259,13 +304,18 @@ export function createTransport(d: TransportDeps): Transport {
       // events before replay: the browser lets 64 KB of keepalive bodies be in flight, and a replay chunk must not use
       // it up before the events batches (stable sort: each lane keeps its order)
       const late = (it: Item): number => +(it.b.lane !== 'events')
+      // offline, the browser takes a beacon and drops it: the offline queue keeps it instead
+      const off = offline()
       for (const it of q.slice().sort((a, b) => late(a) - late(b))) {
-        if (it.sent) continue // a fetch already carries it (a plain one is in the offline queue too)
+        // a fetch already carries it (a plain one is in the offline queue too), or a beacon waits to be confirmed
+        if (it.sent || it.bt) continue
         it.b.sent_at = d.now()
         const json = JSON.stringify(it.b)
-        if (json.length <= maxBody && d.beacon(d.url(it.b, false), json)) {
+        if (!off && json.length <= maxBody && d.beacon(d.url(it.b, false), json)) {
           bytes += json.length
-          remove(it)
+          it.at = Infinity
+          store(it, (it.bt = d.now()))
+          checking || arm2(CONFIRM_MS)
         } else store(it)
       }
     },
