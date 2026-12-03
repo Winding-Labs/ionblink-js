@@ -256,6 +256,63 @@ describe('transport', () => {
     expect(Object.keys(stored)).toEqual([]) // it got through after all: nothing to send again
   })
 
+  test('a big chunk on the wire does not hold its lane: the chunks behind it (a next snapshot) go by keepalive meanwhile', async () => {
+    const { store, stored } = memStore()
+    const answers: (() => void)[] = []
+    const sent: [string, boolean][] = []
+    const h = harness({
+      store,
+      gzip: null,
+      maxBody: 2 * 1024 * 1024,
+      send: (_url, body, keep) => {
+        sent.push([(JSON.parse(body as string) as Outgoing).batch, keep])
+        return new Promise<Res>((r) => answers.push(() => r({ status: 202 })))
+      },
+    })
+    const chunk = (pad: number, type = 3) => ({ ...batch(), lane: 'replay', mode: 'replay', replay: [{ type, data: { pad: 'x'.repeat(pad) }, timestamp: 1 }] }) as unknown as Outgoing
+    const big = chunk(70_000, 2)
+    const next = chunk(100)
+    const after = chunk(100)
+    h.t.enqueue(big)
+    h.t.enqueue(next)
+    h.t.enqueue(after)
+    await h.settle()
+    expect(sent).toEqual([[big.batch, false], [next.batch, true]]) // the keepalive ones still go one at a time
+    answers[1]!()
+    await h.settle()
+    expect(sent.map((x) => x[0])).toEqual([big.batch, next.batch, after.batch])
+    h.t.beaconAll()
+    expect(h.beacons.length).toBe(0)
+    expect(Object.keys(stored)).toEqual([big.batch]) // still on its way: the next page load sends it again if it dies
+    answers[0]!()
+    answers[2]!()
+    await h.settle()
+    expect(Object.keys(stored)).toEqual([])
+    expect(h.t.stats().queued).toBe(0)
+  })
+
+  test('a big events batch still holds its lane: events keep their order (ingest folds them as they arrive)', async () => {
+    const answers: (() => void)[] = []
+    const sent: string[] = []
+    const h = harness({
+      gzip: null,
+      maxBody: 2 * 1024 * 1024,
+      send: (_url, body) => {
+        sent.push((JSON.parse(body as string) as Outgoing).batch)
+        return new Promise<Res>((r) => answers.push(() => r({ status: 202 })))
+      },
+    })
+    const big = batch(1, 70_000)
+    const next = batch(1, 10)
+    h.t.enqueue(big)
+    h.t.enqueue(next)
+    await h.settle()
+    expect(sent).toEqual([big.batch])
+    answers[0]!()
+    await h.settle()
+    expect(sent).toEqual([big.batch, next.batch])
+  })
+
   /** A batch the browser's sendBeacon took (it answered true), and nothing on the wire. */
   async function beaconed(over: Partial<TransportDeps> = {}) {
     const m = memStore()

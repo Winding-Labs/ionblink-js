@@ -64,6 +64,7 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
   let cfg: RemoteConfig | null = null
   let cfgState: 'pending' | 'ok' | 'failed' = 'pending'
   let asked = false
+  let cfgTries = 0
   let killed: 'all' | 'auto' | 'replay' | null = null
   let provisional = false
   let explicitMask: MaskLevel | undefined
@@ -112,7 +113,12 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
       report('beacon', e)
     }
   }
-  const rstate = (): { on: boolean; off_reason?: ReplayOffReason } => (replay.on ? { on: true } : { on: false, off_reason: replay.off })
+  const gpc = (): boolean => (navigator as { globalPrivacyControl?: unknown }).globalPrivacyControl === true
+  /** Why replay is off, as batches say it: a mode below replay is the visitor's choice, their browser's Global Privacy
+   *  Control, or the page's own `mode`, so a missing recording says which. */
+  const offWhy = (r: ReplayOffReason | undefined): ReplayOffReason | undefined =>
+    r !== 'mode' || mode === 'replay' ? r : choice && choice !== 'replay' ? 'consent' : gpc() && max === 'replay' ? 'gpc' : 'mode'
+  const rstate = (): { on: boolean; off_reason?: ReplayOffReason } => (replay.on ? { on: true } : { on: false, off_reason: offWhy(replay.off) })
   const collect = (): boolean => full() || (mode === 'basic' && !choice)
   // the page's own level raised by the site's setting; without one, the site's setting, and inputs until it's known.
   // Signing in doesn't change it (as PostHog does)
@@ -129,7 +135,7 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
       max,
       requiresConsent: !!o.requireConsent || regionAsks(cfg ? cfg.region_requires_consent : undefined, tzReq, api !== DEFAULT_API),
       killed: killed === 'all',
-      gpc: (navigator as { globalPrivacyControl?: unknown }).globalPrivacyControl === true,
+      gpc: gpc(),
     })
 
   // -------------------------------------------------------------------------------------------------------------
@@ -513,16 +519,25 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
   }
 
   /** Once per page, and not in `off` (unless a stored kill switch may have been lifted): a visitor who chose off, or
-   *  a site set to off, sends IonBlink nothing. */
-  function fetchConfig(): void {
-    if (asked || (mode === 'off' && killed !== 'all')) return
+   *  a site set to off, sends IonBlink nothing. When it doesn't come (offline, blocked, an error answer), replay stays
+   *  off for now and the page asks twice more, 5 s and then 20 s later: one failed request doesn't cost the whole page
+   *  its recording (`again`). */
+  function fetchConfig(again?: boolean): void {
+    // a visitor who chose off since asks nothing again either
+    if ((again ? cfgState !== 'failed' : asked) || (mode === 'off' && killed !== 'all')) return
     asked = true
+    // failed or timed out (asked again even while it hangs): at most two more requests in all
+    const failed = (): void => {
+      if (cfgState === 'pending') {
+        cfgState = 'failed'
+        settle()
+      }
+      if (cfgTries < 2) setTimeout(guard('config', () => fetchConfig(true)), cfgTries++ ? 20000 : 5000)
+    }
     const timer = setTimeout(
       guard('config.timeout', () => {
-        if (cfgState !== 'pending') return
-        cfgState = 'failed'
         dbg('config timeout') // replay stays off, the timezone decides consent
-        settle()
+        failed()
       }),
       3000,
     )
@@ -532,19 +547,14 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
         guard('config', (j: unknown) => {
           clearTimeout(timer)
           const c = parseConfig(j)
-          if (!c) {
-            dbg('config invalid')
-            if (cfgState === 'pending') cfgState = 'failed'
-          } else applyConfig(c)
+          if (!c) return failed()
+          applyConfig(c)
           settle()
         }),
         guard('config.fetch', (e: unknown) => {
           clearTimeout(timer)
           dbg('config', e) // offline or blocked: defaults, replay off
-          if (cfgState === 'pending') {
-            cfgState = 'failed'
-            settle()
-          }
+          failed()
         }),
       )
   }

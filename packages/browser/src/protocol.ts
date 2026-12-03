@@ -240,7 +240,9 @@ export interface Utm {
 }
 
 export type ReplayOffReason =
-  | 'mode' // capture mode is not `replay` (no consent for replay, or the site turned it off)
+  | 'mode' // capture mode is not `replay`: the page's own `mode` (before 0.1.15 also the two below)
+  | 'consent' // the visitor chose less than replay (consent())
+  | 'gpc' // the browser sends Global Privacy Control, which caps capture at `full`
   | 'sampled_out'
   | 'remote_off'
   | 'no_config' // remote config did not arrive; replay fails closed

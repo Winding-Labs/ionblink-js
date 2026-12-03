@@ -45,13 +45,13 @@ release has a URL that never changes, cached for a year; it updates only when yo
 lazy chunks from the same folder, each with its own integrity hash built in:
 
 ```html
-<script src="https://cdn.ionblink.com/sdk/0.1.14/ionblink.min.js"
+<script src="https://cdn.ionblink.com/sdk/0.1.15/ionblink.min.js"
         integrity="sha384-…" crossorigin="anonymous" data-key="ib_pk_…" async></script>
 ```
 
 The `integrity` value for each release is in `dist/integrity.json` of the package (and in the release notes). Every
 npm release is also on jsDelivr and unpkg with no extra step, for example
-`https://cdn.jsdelivr.net/npm/ionblink-js@0.1.14/dist/v1.js` (same bytes, same integrity). Batches still go to
+`https://cdn.jsdelivr.net/npm/ionblink-js@0.1.15/dist/v1.js` (same bytes, same integrity). Batches still go to
 `https://api.ionblink.com` (or your `data-api-host`).
 
 ### Inline snippet (call the API before the SDK loads)
