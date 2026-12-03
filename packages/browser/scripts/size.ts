@@ -67,6 +67,10 @@
 // queue keeping full snapshots longest), replay 24.8 KB (hidden/visible markers, fresh full snapshots, inlineImages),
 // npm initial 11.3 KB: the per-PR notes below are each PR's own step; these are the merged sizes plus ~20 bytes for
 // the minifier's renaming.
+// 2026-12-03, the review of 0.1.12's transport: core 10.82 -> 10.97 KB (11,060 -> ~11,209 bytes, ~20 left for the minifier's renaming: a beacon is confirmed
+// by a 5 s timer that a freeze makes late, not by any 2xx; the page's beacons count at pagehide; a heartbeat while the
+// page holds queued records), extras 8.85 -> 9.15 KB (9,027 -> 9,354: the offline queue's owners, heartbeats and a
+// metadata store so eviction never reads the batches, version 2 and its upgrade), npm initial 11.3 -> 11.46 KB (~11,708).
 import { build } from 'esbuild'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -123,12 +127,12 @@ const core = (): string =>
     .replace(/\b[xri]-[0-9a-f]+\.js/g, (m) => m.slice(0, 2) + '0'.repeat(m.length - 5) + '.js')
     .replace(/(sha\d+-)([A-Za-z0-9+/]+=*)/g, (_, a: string, h: string) => a + 'A'.repeat(h.length))
 const rows: [string, number, number, number][] = [
-  ['core (dist/v1.js, hashes zeroed)', br(core()), gz(core()), 10.82 * 1024],
-  [`extras chunk (dist/${xf})`, br(file(xf)), gz(file(xf)), 8.85 * 1024],
+  ['core (dist/v1.js, hashes zeroed)', br(core()), gz(core()), 10.97 * 1024],
+  [`extras chunk (dist/${xf})`, br(file(xf)), gz(file(xf)), 9.15 * 1024],
   [`replay chunk (dist/${rf})`, br(file(rf)), gz(file(rf)), 24.8 * 1024],
   [`inspector chunk (dist/${inf})`, br(file(inf)), gz(file(inf)), 4 * 1024],
   ['snippet (dist/snippet.min.js)', br(file('snippet.min.js')), gz(file('snippet.min.js')), 0.3 * 1024],
-  ['npm initial (consumer bundle)', npmInitial, npmInitialGz, Math.round(11.3 * 1024)], // 11.00 -> 11.10 for headers() (verified identities, 2026-12-01); 11.12: 0.1.9 offline queue for big chunks; 11.14: the two-digit patch version (0.1.10); 11.17 (2026-12-03): a fresh cached config that records everyone loads the replay chunk alongside the extras chunk (11,386 -> 11,428; the CDN core takes the same +34 within its budget); 11.23: beacons wait to be confirmed (2026-12-02); 11.19: passive events dropped once the session ended (2026-12-02, 11,386 -> ~11,441)
+  ['npm initial (consumer bundle)', npmInitial, npmInitialGz, Math.round(11.46 * 1024)], // 11.00 -> 11.10 for headers() (verified identities, 2026-12-01); 11.12: 0.1.9 offline queue for big chunks; 11.14: the two-digit patch version (0.1.10); 11.17 (2026-12-03): a fresh cached config that records everyone loads the replay chunk alongside the extras chunk (11,386 -> 11,428; the CDN core takes the same +34 within its budget); 11.23: beacons wait to be confirmed (2026-12-02); 11.19: passive events dropped once the session ended (2026-12-02, 11,386 -> ~11,441)
 ]
 let ok = true
 for (const [name, size, gzSize, limit] of rows) {
