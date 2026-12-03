@@ -402,7 +402,8 @@ export interface Sig {
   wheel_100: number
   /** Scroll events of the page itself (the window), when its position changed; at most one a frame. */
   scrolls: number
-  /** Scroll events inside an element (not the page) that moved it vertically, at most one a frame: apps that scroll a
+  /** Scroll events inside an element (not the page) that moved it vertically, at most one a frame, within 1 s of pointer,
+   *  key or wheel input or of that element's last counted scroll (a page scrolling itself isn't counted): apps that scroll a
    *  div (React Native Web, app shells) report their scrolling here, while `scrolls` stays 0. Not in `scroll_bursts`,
    *  `scroll_jumps`, `scroll_dy_med` or `acts`. Absent from older SDKs. */
   inner_scrolls?: number

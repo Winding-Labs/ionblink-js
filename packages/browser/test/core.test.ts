@@ -1,5 +1,5 @@
 // The core end to end in a DOM: basic mode stores and identifies nothing; full mode batches; withdrawal purges.
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { gunzipSync } from 'node:zlib'
 import { createIonBlink } from '../src/core'
 import type { BasicBeacon, RemoteConfig, WebBatch } from '../src/protocol'
@@ -24,6 +24,10 @@ function decode(body: unknown): unknown {
 }
 
 console.debug = () => {} // the automation hints' DevTools probe logs at debug level
+
+// The extras chunk's first import (cold, in the first test) could outlast that test's waits: its click stayed in the
+// core's early buffer and the basic beacon had no $click (flaky). Loaded once here, each make() gets it at once.
+beforeAll(() => import('../src/x'))
 
 beforeEach(() => {
   posts = []
@@ -338,12 +342,23 @@ describe('full mode', () => {
     // PostHog comparison 2026-12-02: a React Native Web app scrolled its views 78 times while every $signals said
     // scrolls 0 and scroll_pct 100 (the window never scrolls)
     config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
-    document.body.innerHTML = '<div id="list"><div></div></div><div id="carousel"></div>'
+    document.body.innerHTML = '<div id="chat"></div><div id="list"><div></div></div><div id="carousel"></div>'
     const ib = make({}, 'full')
     await tick(40)
+    const size = (el: Element, h: number, total: number) => {
+      Object.defineProperty(el, 'clientHeight', { configurable: true, value: h })
+      Object.defineProperty(el, 'scrollHeight', { configurable: true, value: total })
+    }
+    // a chat view scrolling itself to the bottom on mount, with no input before it: not the visitor (no count, no
+    // depth, no first interaction)
+    const chat = document.getElementById('chat')!
+    size(chat, 700, 1400)
+    chat.scrollTop = 700
+    chat.dispatchEvent(new Event('scroll'))
+    await tick(30)
     const list = document.getElementById('list')!
-    Object.defineProperty(list, 'clientHeight', { configurable: true, value: 600 })
-    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 4000 })
+    size(list, 600, 4000)
+    list.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, bubbles: true })) // the visitor's input: the next second's scrolls count
     for (const y of [100, 250, 400]) {
       list.scrollTop = y
       list.dispatchEvent(new Event('scroll')) // a scroll event doesn't bubble: the capture listener on document sees it
@@ -563,6 +578,38 @@ describe('what keeps a session alive', () => {
       expect(ib.ids()!.session).not.toBe(first)
       await sent(ib, 'back') // one request in flight per lane
       expect(sessionsOf('poll')).toEqual([first])
+    } finally {
+      c.done()
+    }
+  })
+
+  test('after 30 idle minutes, what a background tab sends on its own is dropped, not reopening the ended visit', async () => {
+    // review of #13: passive events went out under the ended session, so a timer every 40 minutes kept landing on
+    // it past 24 h, and each batch reopened it on the server
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    const c = clock()
+    try {
+      const ib = make({}, 'full')
+      await tick(20)
+      const first = ib.ids()!.session
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+      try {
+        document.dispatchEvent(new Event('visibilitychange'))
+        for (const m of [40, 80, 24 * 60 + 40]) {
+          c.at(m)
+          ib.set({ id: 'user_1' })
+          ib.event('poll')
+        }
+      } finally {
+        delete (document as unknown as { visibilityState?: string }).visibilityState
+      }
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(ib.ids()!.session).toBe(first) // nothing passive rotates either
+      ib.event('back')
+      expect(ib.ids()!.session).not.toBe(first)
+      await sent(ib, 'back')
+      expect(sessionsOf('poll')).toEqual([])
+      expect(sessionsOf('$set')).toEqual([])
     } finally {
       c.done()
     }

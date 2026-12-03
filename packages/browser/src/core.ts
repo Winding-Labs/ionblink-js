@@ -246,7 +246,9 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
       return
     }
     if (!session) return
-    if (active && !hidden() && session.touch(t)) onRotate()
+    if (active && !hidden()) {
+      if (session.touch(t)) onRotate()
+    } else if (!session.live(t)) return // the visit ended: nothing passive reopens it (a background tab's timer)
     buf.push(ev)
     if (buf.length >= 20) cutEvents()
     else armE()
