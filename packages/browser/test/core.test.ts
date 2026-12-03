@@ -334,6 +334,35 @@ describe('full mode', () => {
     expect(JSON.stringify(posts)).not.toContain('SECRET')
   })
 
+  test('scrolling inside an element counts in $signals as inner_scrolls; the page depth reads the tall container', async () => {
+    // PostHog comparison 2026-12-02: a React Native Web app scrolled its views 78 times while every $signals said
+    // scrolls 0 and scroll_pct 100 (the window never scrolls)
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    document.body.innerHTML = '<div id="list"><div></div></div><div id="carousel"></div>'
+    const ib = make({}, 'full')
+    await tick(40)
+    const list = document.getElementById('list')!
+    Object.defineProperty(list, 'clientHeight', { configurable: true, value: 600 })
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 4000 })
+    for (const y of [100, 250, 400]) {
+      list.scrollTop = y
+      list.dispatchEvent(new Event('scroll')) // a scroll event doesn't bubble: the capture listener on document sees it
+      await tick(30)
+    }
+    list.dispatchEvent(new Event('scroll')) // no movement: not counted
+    const carousel = document.getElementById('carousel')!
+    carousel.scrollLeft = 300 // horizontal (an auto-advancing carousel): not counted
+    carousel.dispatchEvent(new Event('scroll'))
+    await tick(30)
+    history.pushState(null, '', '/next')
+    await ib.flush()
+    const ev = posts.flatMap((p) => (p.body as WebBatch).events)
+    const sig = ev.find((e) => e.e === '$signals')!.p as Record<string, unknown>
+    expect(sig).toMatchObject({ scrolls: 0, inner_scrolls: 3, scroll_pct: 25 }) // (400 + 600) / 4000
+    expect(sig.ttfi_ms).toBeDefined()
+    expect(ev.find((e) => e.e === '$page_leave')!.p).toMatchObject({ path: '/', scroll_pct: 25 })
+  })
+
   test('copy, paste and keys: where and which, never what was typed, copied or pasted', async () => {
     config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
     document.body.innerHTML = '<pre><code id="cmd">npm i ionblink-js</code></pre><input id="q" name="search" aria-label="Search docs"><input id="pw" type="password"><div class="ph-no-capture"><input id="hid"></div>'
@@ -466,6 +495,77 @@ describe('full mode', () => {
     const ev = posts.flatMap((p) => (p.body as WebBatch).events)
     expect(ev.filter((e) => e.e === 'a' || e.e === 'b').length).toBe(2)
     expect(ev.filter((e) => e.e === '$sdk_error').length).toBe(1)
+  })
+})
+
+describe('what keeps a session alive', () => {
+  // production 2026-12-02: an app called set() every 60 s from a background tab; $set counted as activity, so one
+  // visit lasted 10,504 s with the tab hidden after 85 s
+  const clock = () => {
+    const real = Date.now.bind(Date)
+    let skew = 0
+    const spy = spyOn(Date, 'now').mockImplementation(() => real() + skew)
+    return { at: (min: number) => (skew = min * 60000), done: () => spy.mockRestore() }
+  }
+  const sessionsOf = (name: string) =>
+    [...posts, ...beacons].map((b) => b.body as WebBatch).filter((b) => (b.events || []).some((e) => e.e === name)).map((b) => b.session)
+  const sent = async (ib: IonBlink, name: string) => {
+    for (let i = 0; i < 50 && !sessionsOf(name).length; i++) {
+      await ib.flush()
+      await tick(10)
+    }
+  }
+
+  test('repeated set() calls never extend the session: the next input after 30 idle minutes starts a new one', async () => {
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    const c = clock()
+    try {
+      const ib = make({}, 'full')
+      await tick(20)
+      const first = ib.ids()!.session
+      for (let m = 1; m <= 60; m++) {
+        c.at(m)
+        ib.set({ id: 'user_1', plan: 'pro' })
+      }
+      expect(ib.ids()!.session).toBe(first) // passive: no renewal either
+      c.at(61)
+      ib.event('back')
+      expect(ib.ids()!.session).not.toBe(first)
+      await sent(ib, 'back')
+      expect(new Set(sessionsOf('$set'))).toEqual(new Set([first]))
+      expect(sessionsOf('back')).toEqual([ib.ids()!.session])
+    } finally {
+      c.done()
+    }
+  })
+
+  test('nothing called while the page is hidden counts as activity, set() or event()', async () => {
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    const c = clock()
+    try {
+      const ib = make({}, 'full')
+      await tick(20)
+      const first = ib.ids()!.session
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+      try {
+        document.dispatchEvent(new Event('visibilitychange'))
+        c.at(20)
+        ib.set({ id: 'user_1' })
+        ib.event('poll')
+        window.dispatchEvent(new Event('scroll')) // the page's own timer scrolling: no activity either
+      } finally {
+        delete (document as unknown as { visibilityState?: string }).visibilityState
+      }
+      c.at(35) // 35 minutes after the last input, 15 after the hidden calls
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(ib.ids()!.session).toBe(first) // coming back is no input by itself
+      ib.event('back')
+      expect(ib.ids()!.session).not.toBe(first)
+      await sent(ib, 'back') // one request in flight per lane
+      expect(sessionsOf('poll')).toEqual([first])
+    } finally {
+      c.done()
+    }
   })
 })
 

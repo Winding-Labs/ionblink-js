@@ -48,9 +48,35 @@ export function start(api: XApi, navStart: number): XHandle {
     if (lastA) eng += Math.min(Math.max(0, t - lastA), 5000)
     lastA = t
   }
+  // scrolls inside elements (React Native Web and app shells scroll a div, not the page): the core forwards the page's
+  // own only. Counted when the element moved vertically (a horizontal carousel doesn't), one a frame. When the page
+  // itself never scrolled, its depth is the deepest of its tallest scrolled container (at least half the viewport).
+  // Unguarded: nothing in it can throw, and guard would ship in the npm build's shared chunk.
+  const pct = (y: number, h: number, total: number): number => Math.min(100, Math.round(((y + h) / (total || 1)) * 100))
+  const tops = new WeakMap<Element, number>()
+  let iel: Element | null = null, iframe = 0, ih = 0, ipct = 0
+  document.addEventListener('scroll', (e: Event) => {
+    if (!(e.target instanceof Element)) return // the document's own: the core's
+    iel = e.target
+    if (!iframe) iframe = requestAnimationFrame(() => {
+      iframe = 0
+      const el = iel!
+      const y = el.scrollTop
+      const h = el.clientHeight
+      const t = Date.now() // the core's clock
+      if (y === (tops.get(el) || 0)) return
+      tops.set(el, y)
+      act(t)
+      if (c()) sig.inner(t)
+      if (h * 2 < window.innerHeight || h < ih) return
+      if (h > ih) ipct = 0
+      ih = h
+      ipct = Math.max(ipct, pct(y, h, el.scrollHeight))
+    })
+  }, { capture: true, passive: true })
   const page = () => ({
     engaged_ms: Math.round(eng),
-    scroll_pct: Math.min(100, Math.round(((maxY + window.innerHeight) / (document.documentElement.scrollHeight || 1)) * 100)),
+    scroll_pct: !maxY && ipct ? ipct : pct(maxY, window.innerHeight, document.documentElement.scrollHeight),
   })
   const h: Record<string, H> = {
     pointermove: (e: PointerEvent, t) => {
@@ -128,6 +154,7 @@ export function start(api: XApi, navStart: number): XHandle {
       if (bf) rp.restart()
       eng = lastA = 0
       maxY = window.scrollY || 0
+      ih = ipct = 0
       sig.reset(t)
     },
   }

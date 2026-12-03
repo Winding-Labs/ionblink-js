@@ -1,5 +1,20 @@
 # Changelog: ionblink-js
 
+## Unreleased
+
+From comparing IonBlink's data with PostHog's on our own sites (2026-12-02):
+
+- `$signals` counts scrolling inside elements as `inner_scrolls` (optional on the wire): scroll events that moved an
+  element other than the page vertically, at most one a frame. React Native Web and app shells scroll a div, so
+  `scrolls` said 0 (a ClassMetric visit: 78 scrolls in the replay, `scrolls: 0` in every `$signals`; another: 239
+  wheel events, 0 scrolls). They also count toward engaged time. `scroll_pct` (in `$signals` and `$page_leave`) is
+  still the page's depth, but when the page itself never scrolled it is the deepest of its tallest scrolled container
+  (at least half the viewport tall), not a fixed 100.
+- `set()`/`identify()` and `$error` are passive, as `$signals` and `$page_leave` are, and nothing from a hidden page
+  counts as activity: they never extend or start a session. An app calling `set()` every 60 s from a background tab
+  kept one visit alive for 10,504 s, hidden after 85 s.
+- Core +8 bytes brotli (10,906 -> 10,914); extras chunk 8,741 -> ~8,895 bytes (budget 8.56 -> 8.7 KB; it loads lazily).
+
 ## 0.1.11 - 2026-12-03
 
 From watching IonBlink's replays of every Winding site next to PostHog's (2026-12-02/03):

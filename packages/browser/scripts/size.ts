@@ -10,13 +10,16 @@
 //                                    (below): they cost ~110 bytes as built, so it's the same limit for our code, with
 //                                    ~10 bytes for the minifier's renaming; 10.67 -> 10.69 for a big full snapshot still
 //                                    on the wire at pagehide waiting in the offline queue (0.1.9: ~+10 bytes)
-//   extras chunk          ≤ 8.56 KB  signals, autocapture, vitals, offline queue, the replay controller; fetched at boot (idle);
+//   extras chunk          ≤ 8.7 KB   signals, autocapture, vitals, offline queue, the replay controller; fetched at boot (idle);
 //                                    8 -> 8.02 for OpenAI, Anthropic and GitHub user keys (`sk-proj-`, `sk-ant-`, `ghu_`) in the
 //                                    shared scrubber's KEYS: 8,187 -> 8,207 bytes; 8.02 -> 8.04 for replay starting by
 //                                    3 s into a page whose load event is late (0.1.9: ~+10 bytes); 8.04 -> 8.56 for
 //                                    `$copy`, `$paste` and `$key` (where, never what), a fresh recording when a page comes
 //                                    back from the back/forward cache or the fresh config changes the masking level
-//                                    (0.1.11: 8,233 -> ~8,745 bytes; the chunk loads lazily, after the core)
+//                                    (0.1.11: 8,233 -> ~8,745 bytes; the chunk loads lazily, after the core); 8.56 -> 8.7
+//                                    for scrolls inside elements in `$signals` (`inner_scrolls`) and the tallest scrolled
+//                                    container's depth when the page itself never scrolls (2026-12-02 PostHog comparison:
+//                                    React Native Web apps scroll a div): 8,741 -> ~8,895 bytes
 //   replay chunk          ≤ 24 KB rrweb's recorder; only when a session is recorded, after the load event (3 s at most), at idle;
 //                                    23 -> 23.1 for the 2026-12-02 replay audit's three mask.ts fixes (PostHog's markers,
 //                                    hashed image names, big data: URIs out of a huge inlined stylesheet): 23,414 ->
@@ -89,7 +92,7 @@ const core = (): string =>
     .replace(/(sha\d+-)([A-Za-z0-9+/]+=*)/g, (_, a: string, h: string) => a + 'A'.repeat(h.length))
 const rows: [string, number, number, number][] = [
   ['core (dist/v1.js, hashes zeroed)', br(core()), gz(core()), 10.69 * 1024],
-  [`extras chunk (dist/${xf})`, br(file(xf)), gz(file(xf)), 8.56 * 1024],
+  [`extras chunk (dist/${xf})`, br(file(xf)), gz(file(xf)), 8.7 * 1024],
   [`replay chunk (dist/${rf})`, br(file(rf)), gz(file(rf)), 24 * 1024],
   [`inspector chunk (dist/${inf})`, br(file(inf)), gz(file(inf)), 4 * 1024],
   ['snippet (dist/snippet.min.js)', br(file('snippet.min.js')), gz(file('snippet.min.js')), 0.3 * 1024],

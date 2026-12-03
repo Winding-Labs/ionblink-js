@@ -235,7 +235,8 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
       }), hidden() ? 0 : flushMs)
   }
 
-  /** Every event goes through here. `active` events are user activity (they extend or start a session). */
+  /** Every event goes through here. `active` events are user activity (they extend or start a session), except from a
+   *  hidden page: what a background tab does on its own (an app's timer calling event()) must not keep a visit alive. */
   function capture(e: string, p: unknown, t: number = now(), active = true): void {
     if (mode === 'off') return
     const ev = (p === undefined ? { t, e } : { t, e, p }) as IbEvent
@@ -245,7 +246,7 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
       return
     }
     if (!session) return
-    if (active && session.touch(t)) onRotate()
+    if (active && !hidden() && session.touch(t)) onRotate()
     buf.push(ev)
     if (buf.length >= 20) cutEvents()
     else armE()
@@ -554,7 +555,8 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
   function activity(t: number): void {
     if (t - lastAct < 1000) return
     lastAct = t
-    if (session && session.touch(t)) onRotate()
+    // never from a hidden page (a script scrolling a background tab)
+    if (session && !hidden() && session.touch(t)) onRotate()
   }
 
   /** Hands a DOM event to the extras chunk, or keeps it (bounded) until the chunk arrives. */
@@ -839,7 +841,7 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
         session.setPerson(traits.id.slice(0, 200))
         ctxDirty = true
       }
-      capture('$set', traits)
+      capture('$set', traits, now(), false) // passive: an app sets traits on its own (on a timer, from a background tab)
       // a new session needs its own full snapshot, as reset() and rotation give it: rrweb's went to the ended session
       if (renewed && replay.on) restartReplay()
     }) as IonBlink['set'],
