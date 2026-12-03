@@ -221,7 +221,7 @@ function pixels(img: HTMLImageElement): string {
       d = c.toDataURL('image/webp', 0.8)
       if (!/^data:image\/(webp|png);base64,/.test(d) || d.length > INLINE.one) d = ''
     } catch (e) {
-      // tainted or no 2D canvas: the URL stays
+      d = '' // tainted or no 2D canvas: the URL stays (no report: a cross-origin image is expected, not a fault)
     }
   if (INLINE.used + d.length > INLINE.max) d = ''
   INLINE.used += d.length
