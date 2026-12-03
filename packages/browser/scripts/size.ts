@@ -27,7 +27,8 @@
 //                                    of a click or typing: 23,795 -> 24,086; 23.6 -> 24 for the per-element limit on
 //                                    attribute changes (100, then 10 a second: a JS animation used the 20 MB page budget
 //                                    in 136 s; held changes never out of order) and SVG <use href="#id"> kept: 24,086 -> ~24,565; 24 -> 24.05
-//                                    for the `off` level (input values kept, scrubbed, outside masked elements): 24,562 -> 24,581
+//                                    for the `off` level (input values kept, scrubbed, outside masked elements; a mask
+//                                    covers a same-origin frame): 24,562 -> 24,620
 //   inspector chunk       ≤ 4 KB     console and network capture; loaded by the replay chunk only for a recording the site
 //                                    turned it on for
 //   snippet               ≤ 0.3 KB   inline

@@ -176,8 +176,9 @@ player as web replays (they are rrweb events: one `<img>` per frame, PROTOCOL.md
 - **Needs a development or store build** (`npx expo run:ios`, EAS): the native module (`ios/`, `android/`) comes in by
   autolinking. In Expo Go, on the web and in apps without `expo-modules-core`, `state().replay` says `unsupported` and
   events go on as before. Adding it changes the app's native fingerprint once.
-- **Masked on the phone, by default as strictly as PostHog's defaults**: all text, text inputs and images, and any
-  native view the SDK doesn't know (a leaf view other than a plain `View`: a library's custom drawing, a gradient, a
+- **Masked on the phone, at the site's masking level in IonBlink** unless the app sets its own floor. `off` (a site's
+  default) and `inputs` cover the fields and views below; `text` (the default when the site sends no level), as strict
+  as PostHog's defaults, also all text and images and any native view the SDK doesn't know (a leaf view other than a plain `View`: a library's custom drawing, a gradient, a
   native control), since it can't tell what that view draws. Text inputs (password, one-time-code, card, email, phone,
   name and address fields among them), web views, maps, video, GPU-drawn views (Skia), PDFs, native charts and
   SwiftUI or Jetpack Compose views are masked at every level, and touches on password, code and card fields are never

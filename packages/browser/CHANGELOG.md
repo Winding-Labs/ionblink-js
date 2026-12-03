@@ -9,6 +9,8 @@
 - Without a `mask` option the site's masking setting in IonBlink now decides the level, `off` included (`off` is the
   default for a site). Until the site's setting is known the level is `inputs`, and the recording starts again when it
   arrives at a different level. A page's own `mask` is still a floor the site's setting can only raise.
+- A password field that a "show password" toggle turned into text (rrweb's `data-rr-is-password`) counts as a password
+  field at every level, and a mask around a same-origin `<iframe>` covers the frame's document.
 - 0.1.11 and older ignore a level they don't know and keep `inputs`.
 
 ## 0.1.11 - 2026-12-03

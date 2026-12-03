@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { choiceToMode, killLevel, parseConfig, regionAsks, resolveMode, tzRequiresConsent } from '../src/consent'
+import { choiceToMode, killLevel, levelOf, parseConfig, regionAsks, resolveMode, tzRequiresConsent } from '../src/consent'
 
 describe('capture mode', () => {
   test('opt-in regions start in basic; elsewhere the site maximum', () => {
@@ -37,6 +37,19 @@ describe('capture mode', () => {
     for (const tz of ['Europe/Berlin', 'Europe/London', 'Europe/Zurich', 'America/Montreal', 'Atlantic/Canary', 'UTC', ''])
       expect(tzRequiresConsent(tz)).toBe(true)
     for (const tz of ['America/New_York', 'America/Los_Angeles', 'Asia/Tokyo', 'Australia/Sydney']) expect(tzRequiresConsent(tz)).toBe(false)
+  })
+})
+
+describe('masking level', () => {
+  test("the page's level is a floor the site's raises; with none the site's decides, off included; before it, the default", () => {
+    expect(levelOf(undefined, 'off', 'inputs')).toBe('off')
+    expect(levelOf(undefined, 'text', 'inputs')).toBe('text')
+    expect(levelOf(undefined, undefined, 'inputs')).toBe('inputs')
+    expect(levelOf('controls', 'off', 'inputs')).toBe('controls')
+    expect(levelOf('inputs', 'text', 'inputs')).toBe('text')
+    expect(levelOf('off', 'controls', 'inputs')).toBe('controls')
+    expect(parseConfig({ replay: { mask: 'off' } })!.replay.mask).toBe('off')
+    expect(parseConfig({ replay: { mask: 'none' } })!.replay.mask).toBeUndefined()
   })
 })
 

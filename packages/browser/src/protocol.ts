@@ -585,7 +585,8 @@ export interface WebPerf {
 // ---------------------------------------------------------------------------------------------------------------
 
 /** Parsed with hand-written guards: unknown keys ignored, wrong types fall back to defaults, numbers clamped. It can
- *  only make the SDK quieter or more private, with one exception the site's owner sets in IonBlink (and audits there):
+ *  only make the SDK quieter or more private, with two exceptions the site's owner sets in IonBlink: the masking level
+ *  below, and (audited there)
  *  `replay.console` and `replay.network` add console lines and request timings to sessions that are recorded anyway,
  *  through the SDK's own inspector chunk (loaded from where the other chunks load, with integrity), and the page's init
  *  options can refuse them. Its `replay.mask` is the site's masking setting: it decides the level when the page sets

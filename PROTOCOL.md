@@ -243,11 +243,13 @@ derives country, device class and bot flags from the request and keeps only aggr
   wins.
 - `kill`: `true` stops the SDK, or a list of `{ sdk?, versions?, what? }` entries; `versions` are exact (`0.1.0`) or
   prefixes ending in `*` (`0.1.*`); `what` is `replay` (default), `auto` or `all`.
-- The SDK parses it with hand-written guards. It can only make the SDK quieter or more private, with one exception the
-  site's owner sets in IonBlink, where each change is audited: `replay.console` and `replay.network` add console lines
+- The SDK parses it with hand-written guards. It can only make the SDK quieter or more private, with two exceptions the
+  site's owner sets in IonBlink: `replay.console` and `replay.network` (each change audited) add console lines
   and request timings to sessions that are recorded anyway. They load the SDK's own inspector chunk, from where the
-  other chunks load and with integrity, and the page can refuse them. Remote config never changes where data goes,
-  never loads code from anywhere else, never lowers masking.
+  other chunks load and with integrity, and the page can refuse them. `replay.mask` is the site's masking level: it
+  decides when the page sets no `mask` (so `off` records input values), and only raises a level the page set. Remote
+  config never changes where data goes, never loads code from anywhere else, never lowers a page's own level, and
+  never uncovers the never-captured fields or marked elements.
 - Cached for `ttl_s` (default 300 s) in localStorage when the visitor may be stored. A phone asks again when the app
   returns to the foreground with a config older than `ttl_s`, and drops unsent replay when a kill or `replay.on:
   false` stops it.

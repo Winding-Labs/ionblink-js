@@ -382,6 +382,40 @@ describe('replay records no secret', () => {
     // checked in real Chrome by demo/verify.ts
   })
 
+  test('at off, typed values are recorded; secrets and marked or blocked fields are not', async () => {
+    form()
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      '<div data-ib-mask><input id="m" value="Mm1maskedv"></div><div class="ph-no-capture"><input id="b" value="Bb1blockedv"></div>' +
+        '<form><input type="hidden" name="authenticity_token" value="Zx81kQhiddenv4lue"></form>',
+    )
+    const { events, h } = recordWith('off')
+    const typeInto = (sel: string, v: string) => {
+      const el = document.querySelector(sel) as HTMLInputElement
+      el.value = v
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    typeInto('[name=password]', 'hunter2-Secret!-more')
+    typeInto('[name=cardNumber]', '4242 4242 4242 4242 99')
+    typeInto('[name=first_name]', 'Janet')
+    typeInto('#m', 'Mm2maskedtyped')
+    typeInto('#b', 'Bb2blockedtyped')
+    await new Promise((r) => setTimeout(r, 50))
+    h.stop()
+    const json = JSON.stringify(events)
+    expect(json).toContain('Janet')
+    expect(json).toContain('1 Main St')
+    for (const s of SECRETS) expect(json).not.toContain(s)
+    for (const s of ['hunter2', 'Mm1maskedv', 'Mm2maskedtyped', 'Bb1blockedv', 'Bb2blockedtyped', 'Zx81kQhiddenv4lue']) expect(json).not.toContain(s)
+  })
+
+  test('a password field a "show password" toggle turned into text stays sensitive at every level', () => {
+    document.body.innerHTML = '<input id="pw" type="text" data-rr-is-password="true">'
+    const pw = document.getElementById('pw') as HTMLElement
+    expect(isSensitive(pw)).toBe(true)
+    for (const level of ['off', 'inputs'] as MaskLevel[]) expect(inputFn(level, '')('mySecretPw', pw)).toBe('********')
+  })
+
   test('a hidden field, a CSRF meta tag and data-* inside a mask never reach the replay lane', async () => {
     document.head.insertAdjacentHTML('beforeend', '<meta name="_csrf" content="Bb22springCSRF"><meta name="api-key" content="Cc33apiKEY">')
     document.body.innerHTML = `

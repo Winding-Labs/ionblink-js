@@ -5,6 +5,7 @@ export const SENSITIVE_CASES: [string, boolean][] = [
   ['<input type="EMAIL">', true],
   ['<input type="tel">', true],
   ['<input type="hidden">', true],
+  ['<input type="text" data-rr-is-password="true">', true],
   ['<input type="text">', false],
   ['<input autocomplete="cc-exp">', true],
   ['<input autocomplete="one-time-code">', true],
