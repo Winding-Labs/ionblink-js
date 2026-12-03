@@ -11,7 +11,7 @@ import type {
 import { LIMITS } from './protocol'
 import type { ConsentChoice, InitOptions, IonBlink, Person, ReplayStart, ReplayState, XHandle, XStart } from './types'
 import { buildContext } from './context'
-import { choiceToMode, isMode, killLevel, ORDER, parseConfig, rank, regionAsks, resolveMode, stricter, timezone, tzRequiresConsent } from './consent'
+import { choiceToMode, isMode, killLevel, ORDER, parseConfig, rank, regionAsks, resolveMode, levelOf, timezone, tzRequiresConsent } from './consent'
 import { actionable, boxOf } from './dom'
 import { cleanProps, validName } from './props'
 import { createSession, sessionCookie, type Session, type SessionState } from './session'
@@ -114,10 +114,9 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
   }
   const rstate = (): { on: boolean; off_reason?: ReplayOffReason } => (replay.on ? { on: true } : { on: false, off_reason: replay.off })
   const collect = (): boolean => full() || (mode === 'basic' && !choice)
-  const level = (): MaskLevel => {
-    // inputs unless the page or the site's settings ask for more; signing in doesn't change it (as PostHog does)
-    return stricter(explicitMask || 'inputs', cfg ? cfg.replay.mask : undefined)
-  }
+  // the page's own level raised by the site's setting; without one, the site's setting, and inputs until it's known.
+  // Signing in doesn't change it (as PostHog does)
+  const level = (): MaskLevel => levelOf(explicitMask, cfg ? cfg.replay.mask : undefined, 'inputs')
   const autoOn = (k: 'clicks' | 'forms' | 'errors' | 'vitals' | 'signals'): boolean => {
     if (killed === 'all' || (killed === 'auto' && k !== 'signals')) return false
     const a = o.autocapture

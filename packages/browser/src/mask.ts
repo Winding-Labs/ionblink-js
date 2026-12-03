@@ -11,9 +11,10 @@ export { closest }
 // substrings of name/id (case-insensitive); 'pin' only as the whole name, since it hides inside 'shipping'
 const NAME_TOKENS = ['pass', 'pwd', 'card', 'ccnum', 'cc-num', 'cvc', 'cvv', 'iban', 'ssn', 'otp', 'secret', 'token', 'email', 'phone']
 
-/** Fields that are never captured at any level: no value, no length, no key timing (rrweb `ignoreSelector`). */
+/** Fields that are never captured at any level: no value, no length, no key timing (rrweb `ignoreSelector`).
+ *  `data-rr-is-password`: rrweb's mark on a password field a "show password" toggle turned into text. */
 export const SENSITIVE =
-  'input[type=password],input[type=email],input[type=tel],input[type=hidden],' +
+  'input[type=password],input[data-rr-is-password],input[type=email],input[type=tel],input[type=hidden],' +
   '[autocomplete^=cc-],[autocomplete=one-time-code],[autocomplete=current-password],[autocomplete=new-password],' +
   '[autocomplete=email],[autocomplete=tel],input[name=pin i],input[id=pin i],textarea[name=pin i],' +
   NAME_TOKENS.map((t) => `input[name*=${t} i],input[id*=${t} i],textarea[name*=${t} i]`).join(',')
@@ -77,7 +78,7 @@ export function looksSensitive(el: Element): boolean {
   const ac = attr(el, 'autocomplete')
   const named = (n: string): boolean => SENSITIVE_RE.test(attr(el, n)) && (tag === 'input' || n === 'name')
   return (
-    (tag === 'input' && ['password', 'email', 'tel', 'hidden'].indexOf(type) >= 0) ||
+    (tag === 'input' && (['password', 'email', 'tel', 'hidden'].indexOf(type) >= 0 || el.hasAttribute('data-rr-is-password'))) ||
     ac.indexOf('cc-') === 0 ||
     ['one-time-code', 'current-password', 'new-password', 'email', 'tel'].indexOf(ac) >= 0 ||
     named('name') ||
@@ -126,13 +127,18 @@ export function labelFor(el: Element, level: MaskLevel): string | undefined {
   return l ? scrub(l.slice(0, 64)) : undefined
 }
 
-/** closest() that also looks past open shadow roots: a mask on a shadow host covers its shadow tree. */
+/** closest() that also looks past open shadow roots and out of same-origin frames: a mask on a shadow host covers its
+ *  shadow tree, one around an <iframe> its document. */
 function deep(el: Element | null, sel: string): Element | null {
   for (let e = el; e; ) {
     const m = closest(e, sel)
     if (m) return m
-    const r = e.getRootNode ? (e.getRootNode() as ShadowRoot) : null
-    e = r && r.host ? r.host : null
+    const r = (e.getRootNode ? e.getRootNode() : null) as { host?: Element; defaultView?: Window | null } | null
+    try {
+      e = r ? r.host || (r.defaultView && r.defaultView.frameElement) || null : null
+    } catch (x) {
+      e = null // a cross-origin parent
+    }
   }
   return null
 }
@@ -142,12 +148,13 @@ function deep(el: Element | null, sel: string): Element | null {
 const typed = (el: Element | null): boolean =>
   !!el && (!!deep(el, '[contenteditable]:not([contenteditable=false])') || el.ownerDocument.designMode === 'on')
 
-/** rrweb `maskTextFn` for a level: every text node passes through it (maskTextSelector '*'). */
+/** rrweb `maskTextFn` for a level: every text node passes through it (maskTextSelector '*'). Typed text in an editor
+ *  is masked like an input value: at every level but `off`. */
 export function maskTextFn(level: MaskLevel, extraMask: string): (text: string, el: HTMLElement | null) => string {
   const masked = MASKED + extraMask
   return (text, el) => {
     if (!text || !text.trim()) return text
-    if (level === 'text' || deep(el, masked) || typed(el)) return stars(text)
+    if (level === 'text' || deep(el, masked) || (level !== 'off' && typed(el))) return stars(text)
     if (level === 'controls' && !deep(el, CONTROLS)) return stars(text)
     return scrub(text)
   }
@@ -231,6 +238,7 @@ const field = (el: Element | null): boolean =>
  *  when rrweb's mirror has it; `mut` marks an attribute mutation, where null means "removed". */
 export function maskAttrsFn(level: MaskLevel, extraMask: string, pub?: (u: URL) => boolean): (a: Record<string, unknown>, el: Element | null, mut: boolean) => void {
   const text = maskTextFn(level, extraMask)
+  const input = inputFn(level, extraMask)
   const masked = MASKED + extraMask
   // public images: an <img>'s src, or a srcset (only <img> and <picture>'s <source> have one), outside every masked
   // region, below `text`; never a frame's, a video's or an object's
@@ -247,7 +255,7 @@ export function maskAttrsFn(level: MaskLevel, extraMask: string, pub?: (u: URL) 
       } else if (DROP_ATTR.test(n)) {
         if (mut) a[k] = null
         else delete a[k]
-      } else if (n === 'value' && field(el)) a[k] = maskInputFn(v, el as HTMLElement | null)
+      } else if (n === 'value' && field(el)) a[k] = input(v, el as HTMLElement | null)
       else if (n === 'content') a[k] = el && /^(viewport|theme-color|color-scheme)$/i.test(el.getAttribute('name') || '') ? v : stars(v)
       else if (LINK_ATTR.test(n)) {
         const scheme = /^\s*([a-z][\w+.-]*):/i.exec(v)
@@ -264,11 +272,14 @@ export function maskAttrsFn(level: MaskLevel, extraMask: string, pub?: (u: URL) 
   }
 }
 
-/** rrweb `maskInputFn`: sensitive fields get a fixed placeholder (no length), others '*' of the same length. */
-export function maskInputFn(text: string, el: HTMLElement | null): string {
-  if (isSensitive(el)) return '********'
-  return text ? '*'.repeat(text.length) : text
+/** rrweb `maskInputFn` for a level: sensitive fields get a fixed placeholder (no length). Other values are '*' of the
+ *  same length, except at `off`, where they stay (scrubbed like text) unless a masked element holds them or the element
+ *  isn't known. */
+export function inputFn(level: MaskLevel, extraMask: string): (text: string, el: HTMLElement | null) => string {
+  const open = level === 'off' && MASKED + extraMask
+  return (text, el) => (isSensitive(el) ? '********' : open && el && !deep(el, open) ? scrub(text) : text && '*'.repeat(text.length))
 }
+
 
 /** Keeps only selectors this browser can parse (an invalid one would throw inside rrweb). */
 export function validSelectors(list: unknown, doc?: Document): string {
@@ -306,8 +317,8 @@ export interface ReplayMaskOptions {
 /** rrweb record options for a masking level. Extra selectors are pre-validated, comma-prefixed strings. */
 export function replayOptions(level: MaskLevel, extraMask = '', extraBlock = ''): ReplayMaskOptions {
   return {
-    maskAllInputs: true,
-    maskInputFn,
+    maskAllInputs: true, // every value goes through maskInputFn, which keeps them at `off`
+    maskInputFn: inputFn(level, extraMask),
     maskTextSelector: '*',
     maskTextFn: maskTextFn(level, extraMask),
     blockSelector: BLOCKED + (level === 'text' ? BLOCKED_TEXT : '') + extraBlock,

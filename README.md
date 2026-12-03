@@ -30,7 +30,7 @@ ionblink.init('ib_pk_…') // your site key, from Sites in the IonBlink app
 ```
 
 That's the first event: page views, clicks, form starts, errors, web vitals and agent signals are captured from here,
-with every input masked. Or, with no build step:
+masked as the site's setting says. Or, with no build step:
 
 ```html
 <script src="https://cdn.ionblink.com/sdk/v1.js" crossorigin="anonymous" data-key="ib_pk_…" async></script>
@@ -51,10 +51,11 @@ IonBlink's MCP server to your agent, and ticks off each step on your setup scree
 
 ## What the SDKs promise
 
-- **Private by default.** Every input value is masked before anything leaves the browser. Password, email, phone,
-  card and one-time-code fields are never captured at any level, not even their length. Emails, card numbers, phone
-  numbers, tokens and keys are scrubbed from all text and URLs. After `identify()` all text is masked except the
-  labels of buttons and links. Remote config can only make masking stricter, never weaker.
+- **Private where it matters.** Password, email, phone, card and one-time-code fields are never captured at any
+  masking level, not even their length, and neither is anything you mark `data-ib-mask` or `data-ib-block`. Emails,
+  card numbers, phone numbers, tokens and keys are scrubbed from all text and URLs. How much more replay hides (typed
+  values, page text, images) is the site's masking setting in IonBlink, or your own `mask` option, which the site's
+  setting can only raise.
 - **Consent built in.** In the EEA, UK, Switzerland and Quebec visitors start in a cookieless, id-free `basic` mode
   until your banner calls `consent()`.
 - **Small, lazy, out of the way.** The core is 10.8 KB brotli from Cloudflare's edge (`cdn.ionblink.com`, no

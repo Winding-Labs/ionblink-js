@@ -45,13 +45,13 @@ release has a URL that never changes, cached for a year; it updates only when yo
 lazy chunks from the same folder, each with its own integrity hash built in:
 
 ```html
-<script src="https://cdn.ionblink.com/sdk/0.1.11/ionblink.min.js"
+<script src="https://cdn.ionblink.com/sdk/0.1.12/ionblink.min.js"
         integrity="sha384-…" crossorigin="anonymous" data-key="ib_pk_…" async></script>
 ```
 
 The `integrity` value for each release is in `dist/integrity.json` of the package (and in the release notes). Every
 npm release is also on jsDelivr and unpkg with no extra step, for example
-`https://cdn.jsdelivr.net/npm/ionblink-js@0.1.11/dist/v1.js` (same bytes, same integrity). Batches still go to
+`https://cdn.jsdelivr.net/npm/ionblink-js@0.1.12/dist/v1.js` (same bytes, same integrity). Batches still go to
 `https://api.ionblink.com` (or your `data-api-host`).
 
 ### Inline snippet (call the API before the SDK loads)
@@ -91,7 +91,7 @@ Route changes are page views on their own. Add the `/ib` route with `ionblinkRou
 | `page(path?, props?)` | A page view by hand: only for virtual pages or with `pages: false`. |
 | `reset()` | On sign-out: new anonymous id and session, the person forgotten. |
 | `consent(choice)` | From your banner: `'off' \| 'basic' \| 'full' \| 'replay'` or `{ analytics, replay }`. |
-| `mask(level)` | `'inputs' \| 'controls' \| 'text'`. |
+| `mask(level)` | `'off' \| 'inputs' \| 'controls' \| 'text'`: the page's floor (the site's setting can raise it). |
 | `flush()` | Sends what is queued; resolves after one attempt, never rejects. |
 | `ready(cb)`, `ids()`, `state()` | Ready callback; ids to join server events (undefined in `basic`); mode, masking and replay state. |
 | `headers()` | This browser's ids as `{ 'x-ionblink-anon', 'x-ionblink-session' }` (`{}` without ids) for your own server. See [Verified people](#verified-people). |
@@ -154,13 +154,14 @@ can carry out the withdrawal. The choice is kept for 6 months.
 
 - Password, email, phone, card, one-time-code and hidden fields are never captured at any level: no value, no
   length, no keystroke timing. Replay shows a fixed `********`.
-- What people type in a `contenteditable` editor (or a `designMode` document) is masked at every level, like an input.
+- What people type in a `contenteditable` editor (or a `designMode` document) is masked like an input: at every level
+  but `off`.
 - Emails, card numbers, phone numbers, IBANs, SSNs, JWTs, API keys and long tokens are scrubbed from all text,
   attributes and URLs before they leave the browser.
-- Levels: `inputs` (the default, signed in or out: input values hidden, page text readable, as PostHog does),
-  `controls` (all text hidden except buttons, links and labels), `text` (all text and images hidden). The stricter
-  levels apply only when the page's `mask` option or the site's masking setting asks for them; the site's setting
-  (remote config) can only make it stricter.
+- Levels: `off` (nothing hidden but the fields, patterns and marked elements above and below), `inputs` (input values
+  hidden, page text readable, as PostHog does), `controls` (all text hidden except buttons, links and labels), `text`
+  (all text and images hidden). Without a `mask` option the site's masking setting in IonBlink decides (`off` for a new
+  site), and `inputs` until it is known; a page's `mask` option is a floor the site's setting can only raise.
 - Markup: `data-ib-mask` (or class `ib-mask`) masks an element's text and attributes, its open shadow root
   included; `data-ib-unmask` keeps a control's label at `controls`; `data-ib-block` (or `ib-block`) replaces an
   element with a placeholder in replay and stops autocapture inside it; `data-ib-no-capture` stops autocapture only;

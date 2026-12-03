@@ -24,8 +24,9 @@ export interface InitOptions {
   mode?: CaptureMode
   /** Treat every region as opt-in: `basic` until consent() grants more. Default: decided by region. */
   requireConsent?: boolean
-  /** A fixed masking level. Default 'inputs' (input values hidden, page text readable), signed in or out. The
-   *  site's masking setting (remote config) can only make it stricter. */
+  /** The least this page masks, signed in or out; the site's masking setting (remote config) can only make it
+   *  stricter. Without it the site's setting decides ('off' for a new site), and 'inputs' (input values hidden, page
+   *  text readable) until it is known. */
   mask?: MaskLevel
   /** 'local' (default): one localStorage key, no cookie. 'cookie': also one first-party cookie of about 80 bytes
    *  (anonymous id, session id, last activity; never the person), so subdomains share the visitor. 'memory': nothing
@@ -103,7 +104,7 @@ export interface IonBlink {
   /** From the consent banner: a mode ('off' | 'basic' | 'full' | 'replay') or { analytics, replay }. Lowering it
    *  purges everything queued, deletes the SDK's storage and stops sending at once. */
   consent(choice: ConsentChoice): void
-  /** Raise or set the masking level ('inputs' | 'controls' | 'text'). Replay restarts with a new snapshot. */
+  /** Set the page's masking floor ('off' | 'inputs' | 'controls' | 'text'). Replay restarts with a new snapshot. */
   mask(level: MaskLevel): void
   /** Sends what is queued now. Resolves after one delivery attempt; never rejects. */
   flush(): Promise<void>

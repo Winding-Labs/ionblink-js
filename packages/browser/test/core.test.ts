@@ -399,10 +399,22 @@ describe('full mode', () => {
     page.identify('user_2')
     expect(page.state().mask).toBe('text')
     // remote config can't lower what the page asked for
-    config = { region_requires_consent: false, replay: { sample: 0, mask: 'inputs' }, kill: false }
+    config = { region_requires_consent: false, replay: { sample: 0, mask: 'off' }, kill: false }
     const both = make({ mask: 'controls' }, 'full')
     await tick(20)
     expect(both.state().mask).toBe('controls')
+  })
+
+  test("with no page level, the site's setting decides, off included; inputs until it's known or when it's unknown", async () => {
+    config = { region_requires_consent: false, replay: { sample: 0, mask: 'off' }, kill: false }
+    const site = make({}, 'full')
+    expect(site.state().mask).toBe('inputs')
+    await tick(20)
+    expect(site.state().mask).toBe('off')
+    config = { region_requires_consent: false, replay: { sample: 0, mask: 'nothing' as never }, kill: false }
+    const odd = make({}, 'full')
+    await tick(20)
+    expect(odd.state().mask).toBe('inputs')
   })
 
   test('the server flush_s hint is obeyed', async () => {

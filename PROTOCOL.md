@@ -158,7 +158,7 @@ only; any other unknown leaf view at `text`), one pixel per point, WebP (JPEG on
 
 1. Meta (`type: 4`) `{ href: <route pattern>, width, height }`, the screen in points.
 2. Custom (`type: 5`) `{ tag: 'ib.mobile', payload: { v: 1, platform: 'ios' | 'android', format: 'image/jpeg' |
-   'image/webp', mask: 'inputs' | 'controls' | 'text' } }` (`MobileReplayMark`): the server's sign that the frames
+   'image/webp', mask: 'inputs' | 'controls' | 'text' } }` (`MobileReplayMark`; a phone sends `off` as `inputs`): the server's sign that the frames
    are pictures, not a page's DOM.
 3. Full snapshot (`type: 2`): a document whose body holds one `<img>` (node id 8) the size of the screen, its `src` the
    frame as a `data:` URL. Again at a screen change, a rotation, a return from the background and at least every 60 s.
@@ -243,11 +243,13 @@ derives country, device class and bot flags from the request and keeps only aggr
   wins.
 - `kill`: `true` stops the SDK, or a list of `{ sdk?, versions?, what? }` entries; `versions` are exact (`0.1.0`) or
   prefixes ending in `*` (`0.1.*`); `what` is `replay` (default), `auto` or `all`.
-- The SDK parses it with hand-written guards. It can only make the SDK quieter or more private, with one exception the
-  site's owner sets in IonBlink, where each change is audited: `replay.console` and `replay.network` add console lines
+- The SDK parses it with hand-written guards. It can only make the SDK quieter or more private, with two exceptions the
+  site's owner sets in IonBlink: `replay.console` and `replay.network` (each change audited) add console lines
   and request timings to sessions that are recorded anyway. They load the SDK's own inspector chunk, from where the
-  other chunks load and with integrity, and the page can refuse them. Remote config never changes where data goes,
-  never loads code from anywhere else, never lowers masking.
+  other chunks load and with integrity, and the page can refuse them. `replay.mask` is the site's masking level: it
+  decides when the page sets no `mask` (so `off` records input values), and only raises a level the page set. Remote
+  config never changes where data goes, never loads code from anywhere else, never lowers a page's own level, and
+  never uncovers the never-captured fields or marked elements.
 - Cached for `ttl_s` (default 300 s) in localStorage when the visitor may be stored. A phone asks again when the app
   returns to the foreground with a config older than `ttl_s`, and drops unsent replay when a kill or `replay.on:
   false` stops it.
@@ -337,8 +339,10 @@ against the four values (never index an object with it), bound every string and 
   other values become `*`, and path segments carrying an email or a long id become `:redacted`.
 - Replay attributes: inline handlers dropped, links masked like page URLs, `src`/`srcset` and `data-*` scrubbed,
   `title`/`alt`/`aria-label`/`placeholder` masked like text. `blob:` and `data:` images and file inputs are blocked.
-- Masking levels: `inputs` (the default, signed in or out), `controls` (all text except control labels), `text` (all
-  text and images). `controls` and `text` only when the page's `mask` option or the site's setting asks for them.
+- Masking levels: `off` (only the above and marked elements), `inputs` (also every input value), `controls` (all
+  text except control labels), `text` (all text and images). The site's setting (`replay.mask` in /v1/config, `off`
+  for a new site) decides when the page sets no `mask`; a page's `mask` is a floor it can only raise. Before the config
+  is known the web SDK uses `inputs`, a phone `text`. An SDK that predates `off` ignores it and keeps its own default.
 
 ## First-party proxy
 

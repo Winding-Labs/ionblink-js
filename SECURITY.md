@@ -29,8 +29,9 @@ at `https://cdn.ionblink.com/sdk/<version>/ionblink.min.js` and never changes.
 ## In scope
 
 - The SDK sending data anywhere other than the configured host, or capturing what it promises not to: input values,
-  never-captured fields (password, email, phone, card, one-time code), unmasked text above the masking level.
-- Remote config being able to lower masking, load code (other than the SDK's own inspector chunk, which only the
+  never-captured fields (password, email, phone, card, one-time code) or marked elements at any level, input values
+  in events, unmasked text or values above the masking level.
+- Remote config being able to lower a masking level the page or app set, load code (other than the SDK's own inspector chunk, which only the
   site's `replay.console` / `replay.network` setting turns on), or change where data goes.
 - Console or network capture leaking what it promises to drop: request query strings, fragments, headers or bodies,
   secret-named values, or text the scrubber covers.

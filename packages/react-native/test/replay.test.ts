@@ -24,6 +24,22 @@ const chunks = (p: ReturnType<typeof phone>) => p.reqs.filter((r) => r.url.inclu
 const evs = (p: ReturnType<typeof phone>) => chunks(p).flatMap((r) => (r.body as ReplayChunk).replay as { type: number; data: any }[]) // eslint-disable-line @typescript-eslint/no-explicit-any
 
 describe('replay', () => {
+  test("the site's level decides when the app sets none (off is the native side's inputs); the app's own is a floor", async () => {
+    const off = { region_requires_consent: false, replay: { sample: 1, mask: 'off' as const }, kill: false }
+    const n = native()
+    const p = phone({ replay: n, config: off })
+    await p.settle()
+    await p.advance(3000)
+    expect(p.c.state().replay.mask).toBe('inputs')
+    expect(n.masks.length > 0 && n.masks.every((m) => m === 'inputs')).toBe(true)
+    const m = native()
+    const q = phone({ replay: m, config: off, options: { replay: { mask: 'controls' } } })
+    await q.settle()
+    await q.advance(3000)
+    expect(q.c.state().replay.mask).toBe('controls')
+    expect(m.masks.length > 0 && m.masks.every((x) => x === 'controls')).toBe(true)
+  })
+
   test('stays off until the site turns it on (sample 0, or no config at all: fails closed)', async () => {
     const n = native()
     const p = phone({ replay: n })
@@ -41,9 +57,9 @@ describe('replay', () => {
     expect(r.c.state().replay).toEqual({ on: false, off_reason: 'unsupported' })
   })
 
-  test('records masked frames as rrweb events on the replay lane, with touches, at the strictest mask by default', async () => {
+  test("records masked frames as rrweb events on the replay lane, with touches, at the strictest mask when the site sends none", async () => {
     const n = native()
-    const p = phone({ replay: n, config: { region_requires_consent: false, replay: { sample: 1, mask: 'inputs' }, kill: false } })
+    const p = phone({ replay: n, config: { region_requires_consent: false, replay: { sample: 1 }, kill: false } })
     await p.settle()
     p.c.screen('/settings')
     await p.advance(1500)
@@ -54,7 +70,7 @@ describe('replay', () => {
     await ticks()
     const st = p.c.state().replay
     expect(st.on).toBe(true)
-    expect(st.mask).toBe('text') // the app's default; the site's 'inputs' can't lower it
+    expect(st.mask).toBe('text') // no level from the app or the site
     expect(n.masks.every((m) => m === 'text')).toBe(true)
     const c = chunks(p)
     expect(c.length).toBeGreaterThan(0)
