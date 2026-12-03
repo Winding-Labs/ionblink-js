@@ -523,8 +523,10 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
    *  off for now and the page asks twice more, 5 s and then 20 s later: one failed request doesn't cost the whole page
    *  its recording (`again`). */
   function fetchConfig(again?: boolean): void {
-    if (again ? cfgState !== 'failed' : asked || (mode === 'off' && killed !== 'all')) return
+    // a visitor who chose off since asks nothing again either
+    if ((again ? cfgState !== 'failed' : asked) || (mode === 'off' && killed !== 'all')) return
     asked = true
+    // failed or timed out (asked again even while it hangs): at most two more requests in all
     const failed = (): void => {
       if (cfgState === 'pending') {
         cfgState = 'failed'
@@ -534,10 +536,8 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
     }
     const timer = setTimeout(
       guard('config.timeout', () => {
-        if (cfgState !== 'pending') return
-        cfgState = 'failed'
         dbg('config timeout') // replay stays off, the timezone decides consent
-        settle()
+        failed()
       }),
       3000,
     )

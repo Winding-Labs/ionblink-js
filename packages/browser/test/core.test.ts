@@ -265,7 +265,8 @@ describe('full mode', () => {
     }) as typeof setTimeout
     try {
       const ib = make()
-      await tick(60)
+      for (let i = 0; i < 100 && waits.length < 2; i++) await tick(10)
+      await tick(30)
       expect(waits).toEqual([5000, 20000]) // two more tries, then it stops
       expect(cfgFetches).toBe(3)
       expect(ib.state().mode).toBe('basic') // UTC asks for consent while no answer came
@@ -273,6 +274,37 @@ describe('full mode', () => {
       const again = make()
       await tick(30)
       expect(again.state().mode).toBe('replay')
+    } finally {
+      globalThis.setTimeout = realTimeout
+    }
+  })
+
+  test('a visitor who chose off after a failed config is not asked again; a hung config request is', async () => {
+    config = { region_requires_consent: false, replay: { sample: 1 }, kill: false }
+    const real = globalThis.fetch
+    let hang = true
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/v1/config/')) {
+        cfgFetches++
+        if (hang) return new Promise<Response>(() => {}) // never answers
+        return new Response('busy', { status: 503 })
+      }
+      return real(url, init)
+    }) as typeof fetch
+    const realTimeout = globalThis.setTimeout
+    globalThis.setTimeout = ((fn: () => void, ms?: number) => realTimeout(fn, ms === 3000 || ms === 5000 || ms === 20000 ? 1 : ms)) as typeof setTimeout
+    try {
+      make()
+      for (let i = 0; i < 100 && cfgFetches < 3; i++) await tick(10)
+      await tick(30)
+      expect(cfgFetches).toBe(3) // the first hung: timed out, then asked twice more, and no more
+      cfgFetches = 0
+      hang = false
+      const ib = make()
+      await tick(0)
+      ib.consent('off')
+      await tick(60)
+      expect(cfgFetches).toBe(1) // the first only
     } finally {
       globalThis.setTimeout = realTimeout
     }
@@ -290,7 +322,7 @@ describe('full mode', () => {
     globalThis.setTimeout = ((fn: () => void, ms?: number) => realTimeout(fn, ms === 5000 ? 1 : ms)) as typeof setTimeout
     try {
       const ib = make()
-      await tick(60)
+      for (let i = 0; i < 100 && ib.state().mode !== 'replay'; i++) await tick(10)
       expect(cfgFetches).toBe(1) // the second try (the mock counts only answered ones)
       expect(ib.state().mode).toBe('replay')
     } finally {

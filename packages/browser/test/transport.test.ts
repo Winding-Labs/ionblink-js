@@ -291,6 +291,28 @@ describe('transport', () => {
     expect(h.t.stats().queued).toBe(0)
   })
 
+  test('a big events batch still holds its lane: events keep their order (ingest folds them as they arrive)', async () => {
+    const answers: (() => void)[] = []
+    const sent: string[] = []
+    const h = harness({
+      gzip: null,
+      maxBody: 2 * 1024 * 1024,
+      send: (_url, body) => {
+        sent.push((JSON.parse(body as string) as Outgoing).batch)
+        return new Promise<Res>((r) => answers.push(() => r({ status: 202 })))
+      },
+    })
+    const big = batch(1, 70_000)
+    const next = batch(1, 10)
+    h.t.enqueue(big)
+    h.t.enqueue(next)
+    await h.settle()
+    expect(sent).toEqual([big.batch])
+    answers[0]!()
+    await h.settle()
+    expect(sent).toEqual([big.batch, next.batch])
+  })
+
   /** A batch the browser's sendBeacon took (it answered true), and nothing on the wire. */
   async function beaconed(over: Partial<TransportDeps> = {}) {
     const m = memStore()

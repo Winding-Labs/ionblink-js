@@ -98,9 +98,9 @@ max(10, 2 × `flush_s`) seconds. `replay: 'off'` stops replay for the rest of th
 - At most one keepalive request is in flight per lane.
 - Every request body is at most **60 KB as sent** (gzipped when `z=gzip`): one Cloudflare Queues operation. A bigger
   batch is split in half before sending. Only a single event bigger than 60 KB (a huge full snapshot) goes alone, by
-  plain fetch (keepalive takes 64 KB at most): it waits in the offline queue until it's through, and (web, since
-  0.1.15) doesn't hold its lane, so the chunks behind it go meanwhile and can arrive before it. Order replay chunks
-  by their events' timestamps, not by arrival.
+  plain fetch (keepalive takes 64 KB at most): it waits in the offline queue until it's through, and on the replay
+  lane (web, since 0.1.15) doesn't hold the lane, so the chunks behind it go meanwhile and can arrive before it. Order
+  replay chunks by their events' timestamps, not by arrival. Events batches keep their order.
   Ingest takes such a replay body up to 2 MB as sent: past 120 KB (more than a queue message holds) it writes the body
   to R2 itself as a one-item raw segment and queues only a pointer. Past 2 MB it answers 413 and the item is dropped.
 - At most 200 events per batch.
@@ -211,7 +211,7 @@ The phone sends replay only when `replay.on` isn't false and the session samples
 page's own `mode` is below `replay`; on web SDKs before 0.1.15 also the next two), `consent` (the visitor chose less
 than replay), `gpc` (the browser sends Global Privacy Control, which caps capture at `full`), `sampled_out`,
 `remote_off` (the site's replay setting is off), `no_config` (the config didn't arrive: replay fails closed; the web
-SDK asks again 5 s and 20 s later since 0.1.15), `killed`, `crawler`, `blocked_path`, `dom_too_large`, `budget`,
+SDK asks again 5 s and 20 s later since 0.1.15, also when the first request hangs past 3 s), `killed`, `crawler`, `blocked_path`, `dom_too_large`, `budget`,
 `load_failed`, `unsupported`. A page's first batch says `mode` while the mode is `replay`: the recorder starts after
 the load event, so it means "not started yet".
 

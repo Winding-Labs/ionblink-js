@@ -204,7 +204,7 @@ export function createTransport(d: TransportDeps): Transport {
     it.flying = true
     busy[lane] = true
     let size = 0
-    let keep = true
+    let holds = true // this item holds its lane's one slot
     let res: Res = { status: 0 }
     try {
       it.b.sent_at = d.now()
@@ -232,18 +232,21 @@ export function createTransport(d: TransportDeps): Transport {
       // It doesn't hold its lane: a slow phone's upload took the page's whole visit, and the chunks behind it, the
       // next page's own snapshot included, waited until the page was gone (2026-12-03: Highlights, Android, three
       // pages and no snapshot). The player orders chunks by time, not by arrival
-      keep = size < 60000 // browsers allow 64 KB of keepalive bodies in flight per page
+      const keep = size < 60000 // browsers allow 64 KB of keepalive bodies in flight per page
       if (!keep) {
+        // replay only: events batches keep their order (ingest folds them as they arrive)
+        if (lane === 'replay') {
+          busy[lane] = holds = false
+          void pump()
+        }
         store(it)
-        busy[lane] = false
-        void pump()
       }
       res = await d.send(d.url(it.b, gz), body, keep)
     } catch (e) {
       res = { status: 0 } // a network failure is retried; not an SDK error
     }
     it.flying = it.sent = false
-    if (keep) busy[lane] = false
+    if (holds) busy[lane] = false
     handle(it, res, size)
   }
 

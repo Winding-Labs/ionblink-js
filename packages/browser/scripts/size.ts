@@ -73,9 +73,9 @@
 // (~11,169 bytes), extras 9.2 -> 8.86 KB (~9,049), npm initial 11.46 -> 11.38 KB (~11,635), each ~20 bytes over.
 // 0.1.14 (2026-12-03): replay 24.90 -> 24.95 KB and npm initial 11.38 -> 11.42 KB, the minifier's renaming after the inliner's catch
 // clears the image explicitly (ionblink's swallowed-error check).
-// 0.1.15 (2026-12-03): core 10.93 -> 11.0 KB and npm initial 11.42 -> 11.47 KB (~+70 bytes): a failed config request is
+// 0.1.15 (2026-12-03): core 10.93 -> 11.03 KB and npm initial 11.42 -> 11.52 KB (~+80 bytes): a failed or hung config request is
 // asked again twice, a missing recording says the visitor's choice or Global Privacy Control apart from the page's own
-// mode, and a big chunk on the wire no longer holds its lane (recordings that IonBlink's production data showed lost).
+// mode, and a big replay chunk on the wire no longer holds its lane (recordings that IonBlink's production data showed lost).
 import { build } from 'esbuild'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -132,12 +132,12 @@ const core = (): string =>
     .replace(/\b[xri]-[0-9a-f]+\.js/g, (m) => m.slice(0, 2) + '0'.repeat(m.length - 5) + '.js')
     .replace(/(sha\d+-)([A-Za-z0-9+/]+=*)/g, (_, a: string, h: string) => a + 'A'.repeat(h.length))
 const rows: [string, number, number, number][] = [
-  ['core (dist/v1.js, hashes zeroed)', br(core()), gz(core()), 11.0 * 1024],
+  ['core (dist/v1.js, hashes zeroed)', br(core()), gz(core()), 11.03 * 1024],
   [`extras chunk (dist/${xf})`, br(file(xf)), gz(file(xf)), 8.86 * 1024],
   [`replay chunk (dist/${rf})`, br(file(rf)), gz(file(rf)), 24.95 * 1024],
   [`inspector chunk (dist/${inf})`, br(file(inf)), gz(file(inf)), 4 * 1024],
   ['snippet (dist/snippet.min.js)', br(file('snippet.min.js')), gz(file('snippet.min.js')), 0.3 * 1024],
-  ['npm initial (consumer bundle)', npmInitial, npmInitialGz, Math.round(11.47 * 1024)], // 11.00 -> 11.10 for headers() (verified identities, 2026-12-01); 11.12: 0.1.9 offline queue for big chunks; 11.14: the two-digit patch version (0.1.10); 11.17 (2026-12-03): a fresh cached config that records everyone loads the replay chunk alongside the extras chunk (11,386 -> 11,428; the CDN core takes the same +34 within its budget); 11.23: beacons wait to be confirmed (2026-12-02); 11.19: passive events dropped once the session ended (2026-12-02, 11,386 -> ~11,441)
+  ['npm initial (consumer bundle)', npmInitial, npmInitialGz, Math.round(11.52 * 1024)], // 11.00 -> 11.10 for headers() (verified identities, 2026-12-01); 11.12: 0.1.9 offline queue for big chunks; 11.14: the two-digit patch version (0.1.10); 11.17 (2026-12-03): a fresh cached config that records everyone loads the replay chunk alongside the extras chunk (11,386 -> 11,428; the CDN core takes the same +34 within its budget); 11.23: beacons wait to be confirmed (2026-12-02); 11.19: passive events dropped once the session ended (2026-12-02, 11,386 -> ~11,441)
 ]
 let ok = true
 for (const [name, size, gzSize, limit] of rows) {
