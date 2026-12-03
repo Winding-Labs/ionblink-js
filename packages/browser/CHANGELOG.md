@@ -1,5 +1,20 @@
 # Changelog: ionblink-js
 
+## 0.1.15 - 2026-12-03
+
+From IonBlink's own production sessions without a recording (2026-12-03, one day: 385 recorded, 64 not):
+
+- A big chunk on the wire (a full snapshot over the 60 KB keepalive cap, sent by plain fetch and kept in the offline
+  queue until it's through) no longer holds its lane. On a slow phone its upload took the page's whole visit, and the
+  chunks behind it, the next page's own snapshot included, waited until the page was gone: a Highlights visit on
+  Android kept three pages of changes and none of their snapshots. The player orders chunks by time, not by arrival.
+- A config request that fails (offline, blocked, an error answer) is asked again 5 s and then 20 s later. Replay fails
+  closed without the config, so one failed request cost the whole page its recording (10 sessions a day).
+- Replay that is off because the capture mode is below `replay` says why: `consent` (the visitor chose less) or `gpc`
+  (the browser sends Global Privacy Control), apart from `mode` (the page's own `mode` option). All three were `mode`,
+  so a session without a recording blamed the page. Wire format: `context.replay.off_reason` in PROTOCOL.md.
+- Core 10.93 -> 10.99 KB brotli (budget 11.0 KB), npm initial 11.42 -> 11.45 KB (budget 11.47 KB).
+
 ## 0.1.14 - 2026-12-03
 
 - Inlined images: the catch for a tainted or missing canvas clears the image explicitly, so it no longer reads as an empty catch to

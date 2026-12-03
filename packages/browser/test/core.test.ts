@@ -172,7 +172,7 @@ describe('consent edge cases (security review)', () => {
       const ib = make()
       await tick(20)
       expect(ib.state().mode).toBe('full')
-      expect(ib.state().replay).toEqual({ on: false, off_reason: 'mode' })
+      expect(ib.state().replay).toEqual({ on: false, off_reason: 'gpc' })
       ib.consent('replay')
       expect(ib.state().mode).toBe('replay')
     } finally {
@@ -244,6 +244,58 @@ describe('full mode', () => {
     await tick(30)
     expect(posts.length).toBe(1)
     expect((posts[0]!.body as WebBatch).events.map((e) => e.e)).toEqual(['$page'])
+  })
+
+  test('a config request that fails is asked again (5 s, then 20 s), so one failure does not cost the page its recording', async () => {
+    config = { region_requires_consent: false, replay: { sample: 1 }, kill: false }
+    let fails = 3
+    const real = globalThis.fetch
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/v1/config/') && fails-- > 0) {
+        cfgFetches++
+        return new Response('busy', { status: 503 })
+      }
+      return real(url, init)
+    }) as typeof fetch
+    const waits: number[] = []
+    const realTimeout = globalThis.setTimeout
+    globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+      if (ms === 5000 || ms === 20000) waits.push(ms)
+      return realTimeout(fn, ms === 5000 || ms === 20000 ? 1 : ms)
+    }) as typeof setTimeout
+    try {
+      const ib = make()
+      await tick(60)
+      expect(waits).toEqual([5000, 20000]) // two more tries, then it stops
+      expect(cfgFetches).toBe(3)
+      expect(ib.state().mode).toBe('basic') // UTC asks for consent while no answer came
+      fails = 0
+      const again = make()
+      await tick(30)
+      expect(again.state().mode).toBe('replay')
+    } finally {
+      globalThis.setTimeout = realTimeout
+    }
+  })
+
+  test('the retried config, once it arrives, decides as if it had come first', async () => {
+    config = { region_requires_consent: false, replay: { sample: 1 }, kill: false }
+    let fails = 1
+    const real = globalThis.fetch
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/v1/config/') && fails-- > 0) throw new TypeError('Failed to fetch')
+      return real(url, init)
+    }) as typeof fetch
+    const realTimeout = globalThis.setTimeout
+    globalThis.setTimeout = ((fn: () => void, ms?: number) => realTimeout(fn, ms === 5000 ? 1 : ms)) as typeof setTimeout
+    try {
+      const ib = make()
+      await tick(60)
+      expect(cfgFetches).toBe(1) // the second try (the mock counts only answered ones)
+      expect(ib.state().mode).toBe('replay')
+    } finally {
+      globalThis.setTimeout = realTimeout
+    }
   })
 
   test('hidden hands what is queued to sendBeacon at once, uncompressed, and nothing is sent twice', async () => {
@@ -771,7 +823,7 @@ describe('replay controller (in the extras chunk)', () => {
     ib.consent('full')
     await ib.flush()
     expect(r.stops).toBe(1)
-    expect(ib.state().replay).toEqual({ on: false, off_reason: 'mode' })
+    expect(ib.state().replay).toEqual({ on: false, off_reason: 'consent' })
     expect(replayEvents()).toEqual([{ state: 'started' }, { state: 'stopped', reason: 'mode' }])
   })
 

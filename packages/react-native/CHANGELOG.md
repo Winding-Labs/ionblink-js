@@ -1,5 +1,10 @@
 # Changelog: ionblink-react-native
 
+## Unreleased
+
+- Wire protocol: `ReplayOffReason` gains `consent` and `gpc` (sent by ionblink-js 0.1.15). The phone SDK doesn't send
+  them yet.
+
 ## 0.1.3 - 2026-12-02
 
 - Masking level `off` from the site's setting. Without `replay.mask` the site's masking setting in IonBlink now decides
