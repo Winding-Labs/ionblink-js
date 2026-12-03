@@ -48,6 +48,8 @@ export interface Signals {
   input(t: number, inserted: number): void
   wheel(dy: number, mode: number, t: number): void
   scroll(y: number, t: number, vh: number): void
+  /** A scroll inside an element (not the page) that moved it vertically, at most one a frame. */
+  inner(t: number): void
   copy(): void
   paste(): void
   visibility(hidden: boolean, t: number): void
@@ -63,7 +65,7 @@ export function createSignals(start: number): Signals {
   let ttfi: number | undefined
   let ptype: Sig['pointer'] = 'none'
   let moves = 0, steps = 0, flicks = 0, clicks = 0, noApproach = 0, offLt3 = 0, pressLt25 = 0
-  let wheel = 0, wheel100 = 0, scrolls = 0, bursts = 0, jumps = 0, keys = 0, bs = 0, inserts = 0
+  let wheel = 0, wheel100 = 0, scrolls = 0, inner = 0, bursts = 0, jumps = 0, keys = 0, bs = 0, inserts = 0
   let trusted = 0, untrusted = 0, copies = 0, pastes = 0, hiddenMs = 0, hides = 0, blurs = 0
   let dirs = [0, 0, 0, 0, 0, 0, 0, 0]
   let ring: Pt[] = []
@@ -83,7 +85,7 @@ export function createSignals(start: number): Signals {
     s0 = t
     ttfi = undefined
     moves = steps = flicks = clicks = noApproach = offLt3 = pressLt25 = 0
-    wheel = wheel100 = scrolls = bursts = jumps = keys = bs = inserts = 0
+    wheel = wheel100 = scrolls = inner = bursts = jumps = keys = bs = inserts = 0
     trusted = untrusted = copies = pastes = hiddenMs = hides = blurs = 0
     dirs = [0, 0, 0, 0, 0, 0, 0, 0]
     ring = []
@@ -197,6 +199,10 @@ export function createSignals(start: number): Signals {
       }
       lastScrollT = t
     },
+    inner(t) {
+      first(t)
+      inner++
+    },
     copy() {
       copies++
       changed = true
@@ -238,6 +244,7 @@ export function createSignals(start: number): Signals {
         wheel,
         wheel_100: wheel100,
         scrolls,
+        inner_scrolls: inner,
         scroll_bursts: bursts,
         scroll_jumps: jumps,
         keys,

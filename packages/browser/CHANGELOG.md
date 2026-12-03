@@ -46,6 +46,22 @@ From replays that lost batches in production (2026-12-02):
   the page's code can set it, never remote config. Signed URLs keep their signature scrubbed (a credential); a site
   lists their path here instead if their pixels may be recorded.
 - Replay chunk 24,562 -> ~25,129 bytes brotli (budget 24 -> 24.6 KB).
+From comparing IonBlink's data with PostHog's on our own sites (2026-12-02):
+
+- `$signals` counts scrolling inside elements as `inner_scrolls` (optional on the wire): scroll events that moved an
+  element other than the page vertically, at most one a frame, within 1 s of pointer, key or wheel input (or of that
+  element's last counted scroll, for touch drags and momentum): a chat view scrolling itself to the bottom or a ticker
+  isn't the visitor. React Native Web and app shells scroll a div, so
+  `scrolls` said 0 (a ClassMetric visit: 78 scrolls in the replay, `scrolls: 0` in every `$signals`; another: 239
+  wheel events, 0 scrolls). They also count toward engaged time. `scroll_pct` (in `$signals` and `$page_leave`) is
+  still the page's depth, but when the page itself never scrolled it is the deepest of its tallest scrolled container
+  (at least half the viewport tall), not a fixed 100.
+- `set()`/`identify()` and `$error` are passive, as `$signals` and `$page_leave` are, and nothing from a hidden page
+  counts as activity: they never extend or start a session. An app calling `set()` every 60 s from a background tab
+  kept one visit alive for 10,504 s, hidden after 85 s. Once the session has ended (30 idle minutes or 24 h, as
+  every tab sees it), passive events are dropped: sent under the ended id, each would reopen it on the server.
+- Core 10,906 -> ~10,947 bytes brotli (budget 10.69 -> 10.71 KB); extras chunk 8,741 -> ~8,971 bytes (budget 8.56 ->
+  8.78 KB; it loads lazily); npm initial 11,386 -> ~11,441 (budget 11.14 -> 11.19 KB).
 
 ## 0.1.11 - 2026-12-03
 

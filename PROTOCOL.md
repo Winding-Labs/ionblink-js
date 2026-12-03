@@ -131,7 +131,7 @@ max(10, 2 × `flush_s`) seconds. `replay: 'off'` stops replay for the rest of th
 | `sdk` | `{ name: 'ionblink-web' \| 'ionblink-react-native', v: '0.1.0', dist?: 'cdn' \| 'npm' }` |
 | `anon` | UUIDv4 anonymous id in first-party storage; new on `reset()` |
 | `person` | the `id` from `identify()`/`set()`, until `reset()` |
-| `session` | UUIDv7; new after 30 min without activity, after 24 h, and on `reset()` |
+| `session` | UUIDv7; new after 30 min without activity, after 24 h, and on `reset()`. Web activity is the visitor's input (pointer, keys, wheel, the page's scroll), page views and `event()` calls, and only while the page is showing: `set()`/`identify()`, `$error`, `$signals`, `$vitals`, `$page_leave`, `$replay` and anything from a hidden page are passive. They go under the current session id and never extend or start one, so a background tab's timer can't keep a visit alive; once the session has ended (30 idle minutes or 24 h, as every tab sees it), they are dropped rather than sent under the ended id |
 | `window` | web: UUIDv7 per browser tab (sessionStorage); React Native replay: UUIDv7 per app launch |
 | `seq` | see above |
 | `mode` | `full` or `replay` |
@@ -208,7 +208,7 @@ property values are JSON, strings cut to 1,024 characters, at most 50 properties
 | Event | Payload |
 |---|---|
 | `$page` | `path`, `from?`, `nav` (`load`, `push`, `replace`, `pop`, `hash`, `bfcache`, `manual`), `title?`, `props?` |
-| `$page_leave` | `path`, `ms`, `engaged_ms?`, `scroll_pct?` |
+| `$page_leave` | `path`, `ms`, `engaged_ms?`, `scroll_pct?` (the page's deepest scroll; when the page itself never scrolled, that of its tallest scrolled container at least half the viewport tall) |
 | `$set` | `id?`, `email?`, `name?`, traits |
 | `$consent` | `mode`, `analytics`, `replay`, `source?` |
 | `$click` | `x`, `y`, `target?` (`Target`: tag, masked text, label, role, short selector, masked href, rect) |
@@ -229,7 +229,10 @@ property values are JSON, strings cut to 1,024 characters, at most 50 properties
 **`$signals`** is sent on hide, on `pagehide`, at each SPA page change and every 30 s while there is new input. It is
 counts, medians and coefficients, never coordinate streams: pointer moves and steps resampled to 10 Hz, flicks,
 direction entropy, approach straightness and turning, click offset from the target's centre, press and hover times,
-wheel notches of exactly 100 px, scroll bursts and jumps, key counts and inter-key timing (never keys, and not even
+wheel notches of exactly 100 px, page scrolls (`scrolls`), bursts and jumps, scrolls inside elements (`inner_scrolls`,
+optional: scroll events that moved an element other than the page vertically, at most one a frame, within 1 s of
+pointer, key or wheel input or of that element's last counted scroll (a page scrolling itself isn't counted); absent from older
+SDKs; apps that scroll a div, such as React Native Web, have `scrolls` 0 and their scrolling here), key counts and inter-key timing (never keys, and not even
 counts inside password, email, card or phone fields), paste and insert counts, the share of trusted events, action
 times (`acts`, at most 200), hidden time, and the page's deepest scroll and engaged time so far (`scroll_pct`,
 `engaged_ms`, as `$page_leave` has them, for a page hidden for good without a pagehide). `context.automation` adds

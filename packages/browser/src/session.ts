@@ -41,6 +41,9 @@ export const MAX_MS = 24 * 60 * 60 * 1000
 export interface Session {
   /** The current state without checking expiry (for passive events that must not start a session). */
   peek(): SessionState
+  /** False when the session has ended by `t` (another tab may have kept it alive: storage is read again). Never
+   *  rotates or extends: passive events check it so they don't reopen an ended visit. */
+  live(t: number): boolean
   /** Activity: rotates if expired, then extends. True when this call started a new session. */
   touch(t?: number): boolean
   /** New anonymous id and session; the person is forgotten. */
@@ -69,13 +72,18 @@ export function createSession(store: KV<SessionState>, clock: () => number = now
   let cur: SessionState = valid(init) && !expired(init, t0) ? init : fresh(t0, valid(init) ? init.a : undefined, valid(init) ? init.p : undefined)
   if (cur !== init) save(t0)
 
-  function check(t: number): boolean {
-    if (!expired(cur, t)) return false
+  function live(t: number): boolean {
+    if (!expired(cur, t)) return true
     const other = store.get(true) // another tab may have kept the session alive
     if (valid(other) && other.a === cur.a && !expired(other, t)) {
       cur = other
-      return false
+      return true
     }
+    return false
+  }
+
+  function check(t: number): boolean {
+    if (live(t)) return false
     onEnd && onEnd(cur)
     cur = fresh(t, cur.a, cur.p)
     save(t)
@@ -84,6 +92,7 @@ export function createSession(store: KV<SessionState>, clock: () => number = now
 
   return {
     peek: () => cur,
+    live,
     touch(t = clock()) {
       const rotated = check(t)
       if (t > cur.la) cur.la = t

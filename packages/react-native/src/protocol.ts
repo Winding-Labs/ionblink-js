@@ -400,7 +400,13 @@ export interface Sig {
   wheel: number
   /** Wheel events with deltaMode 0 and |deltaY| an exact non-zero multiple of 100. */
   wheel_100: number
+  /** Scroll events of the page itself (the window), when its position changed; at most one a frame. */
   scrolls: number
+  /** Scroll events inside an element (not the page) that moved it vertically, at most one a frame, within 1 s of pointer,
+   *  key or wheel input or of that element's last counted scroll (a page scrolling itself isn't counted): apps that scroll a
+   *  div (React Native Web, app shells) report their scrolling here, while `scrolls` stays 0. Not in `scroll_bursts`,
+   *  `scroll_jumps`, `scroll_dy_med` or `acts`. Absent from older SDKs. */
+  inner_scrolls?: number
   /** Scroll bursts (a new burst after 700 ms quiet). */
   scroll_bursts: number
   /** Scrolls of at least one viewport height in one event. */
@@ -423,7 +429,8 @@ export interface Sig {
   copies: number
   pastes: number
   /** The page's deepest scroll so far (%) and its engaged time (ms), as `$page_leave` has them: a page hidden for good
-   *  without a pagehide (in-app browsers, a killed tab) sends no `$page_leave`. */
+   *  without a pagehide (in-app browsers, a killed tab) sends no `$page_leave`. When the page itself never scrolled,
+   *  the depth is that of its tallest scrolled container (at least half the viewport tall), if one was scrolled. */
   scroll_pct?: number
   engaged_ms?: number
   /** Time hidden, number of times hidden, number of window blurs. */

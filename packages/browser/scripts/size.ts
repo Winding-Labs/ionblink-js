@@ -1,6 +1,7 @@
 // Size budgets in brotli (quality 11, what cdn.ionblink.com serves; KB = 1024 bytes), checked on built files. Fails
 // (exit 1) when a budget breaks; gzip is printed alongside. Budgets sit just above today's sizes: growth is a decision.
 //   core (CDN v1.js)      ≤ 10.75 KB the script tag's download: identity, consent, pages, context, batching, transport,
+//   core (CDN v1.js)      ≤ 10.71 KB the script tag's download: identity, consent, pages, context, batching, transport,
 //                                    remote config and the kill switch (what a visitor who leaves in the first second needs);
 //                                    10.7 -> 10.75 for the 2026-12-01 security review's consent and scrubbing fixes;
 //                                    10.75 -> 10.77 for the two remote config keys that turn console and network capture
@@ -13,6 +14,11 @@
 //                                    10.69 -> 10.75 on 2026-12-02 for beacons that wait to be confirmed and none while
 //                                    offline (Android Chrome takes a beacon and drops it): 10,906 -> 10,993 bytes
 //   extras chunk          ≤ 8.65 KB  signals, autocapture, vitals, offline queue, the replay controller; fetched at boot (idle);
+//                                    on the wire at pagehide waiting in the offline queue (0.1.9: ~+10 bytes); 10.69 ->
+//                                    10.71 for passive events (set(), $error, anything from a hidden page) never keeping
+//                                    a session alive, and dropped once it ended rather than reopening it (2026-12-02:
+//                                    a background tab's set() every 60 s kept one visit alive 10,504 s): 10,906 -> ~10,947
+//   extras chunk          ≤ 8.78 KB  signals, autocapture, vitals, offline queue, the replay controller; fetched at boot (idle);
 //                                    8 -> 8.02 for OpenAI, Anthropic and GitHub user keys (`sk-proj-`, `sk-ant-`, `ghu_`) in the
 //                                    shared scrubber's KEYS: 8,187 -> 8,207 bytes; 8.02 -> 8.04 for replay starting by
 //                                    3 s into a page whose load event is late (0.1.9: ~+10 bytes); 8.04 -> 8.56 for
@@ -22,6 +28,12 @@
 //                                    on 2026-12-02 for the offline queue keeping a full snapshot and never-sent batches
 //                                    longest, and replay waiting for a tab's first time shown: 8,741 -> 8,834 bytes
 //   replay chunk          ≤ 24.25 KB rrweb's recorder; only when a session is recorded, after the load event (3 s at most);
+//                                    (0.1.11: 8,233 -> ~8,745 bytes; the chunk loads lazily, after the core); 8.56 -> 8.78
+//                                    for scrolls inside elements in `$signals` (`inner_scrolls`) and the tallest scrolled
+//                                    container's depth when the page itself never scrolls (2026-12-02 PostHog comparison:
+//                                    React Native Web apps scroll a div), counted only within 1 s of input (a chat view
+//                                    scrolling itself to the bottom isn't the visitor): 8,741 -> ~8,971 bytes
+//   replay chunk          ≤ 24 KB rrweb's recorder; only when a session is recorded, after the load event (3 s at most), at idle;
 //                                    23 -> 23.1 for the 2026-12-02 replay audit's three mask.ts fixes (PostHog's markers,
 //                                    hashed image names, big data: URIs out of a huge inlined stylesheet): 23,414 ->
 //                                    ~23,560 bytes together, 10 past 23 KB; 23.1 -> 23.25 for `replay.publicImages`
@@ -102,11 +114,11 @@ const core = (): string =>
     .replace(/(sha\d+-)([A-Za-z0-9+/]+=*)/g, (_, a: string, h: string) => a + 'A'.repeat(h.length))
 const rows: [string, number, number, number][] = [
   ['core (dist/v1.js, hashes zeroed)', br(core()), gz(core()), 10.75 * 1024],
-  [`extras chunk (dist/${xf})`, br(file(xf)), gz(file(xf)), 8.65 * 1024],
+  [`extras chunk (dist/${xf})`, br(file(xf)), gz(file(xf)), 8.78 * 1024],
   [`replay chunk (dist/${rf})`, br(file(rf)), gz(file(rf)), 24.6 * 1024],
   [`inspector chunk (dist/${inf})`, br(file(inf)), gz(file(inf)), 4 * 1024],
   ['snippet (dist/snippet.min.js)', br(file('snippet.min.js')), gz(file('snippet.min.js')), 0.3 * 1024],
-  ['npm initial (consumer bundle)', npmInitial, npmInitialGz, Math.round(11.23 * 1024)], // 11.00 -> 11.10 for headers() (verified identities, 2026-12-01); 11.12: 0.1.9 offline queue for big chunks; 11.14: the two-digit patch version (0.1.10); 11.17 (2026-12-03): a fresh cached config that records everyone loads the replay chunk alongside the extras chunk (11,386 -> 11,428; the CDN core takes the same +34 within its budget); 11.23: beacons wait to be confirmed (2026-12-02)
+  ['npm initial (consumer bundle)', npmInitial, npmInitialGz, Math.round(11.23 * 1024)], // 11.00 -> 11.10 for headers() (verified identities, 2026-12-01); 11.12: 0.1.9 offline queue for big chunks; 11.14: the two-digit patch version (0.1.10); 11.17 (2026-12-03): a fresh cached config that records everyone loads the replay chunk alongside the extras chunk (11,386 -> 11,428; the CDN core takes the same +34 within its budget); 11.23: beacons wait to be confirmed (2026-12-02); 11.19: passive events dropped once the session ended (2026-12-02, 11,386 -> ~11,441)
 ]
 let ok = true
 for (const [name, size, gzSize, limit] of rows) {
