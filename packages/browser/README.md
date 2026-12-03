@@ -99,7 +99,7 @@ Route changes are page views on their own. Add the `/ib` route with `ionblinkRou
 Options: `apiHost`, `mode` (the most this site captures, default `replay`), `requireConsent`, `mask`, `storage`
 (`local` default, `cookie` with `cookieDomain` for subdomains, `memory`), `pages`, `autocapture` (or per family:
 `clicks`, `forms`, `errors`, `vitals`, `signals`), `replay: { sample, maskSelectors, blockSelectors, blockPaths,
-publicImages, console, network }`, `keepQuery`, `app: { version, build }`, `debug`, `beforeSend`. See `src/types.ts`.
+publicImages, inlineImages, console, network }`, `keepQuery`, `app: { version, build }`, `debug`, `beforeSend`. See `src/types.ts`.
 
 **Console and network in replays.** When a site's owner turns them on in IonBlink (Settings, Sites), recorded sessions
 also carry the page's console lines (`log`, `info`, `warn`, `error`, uncaught errors and unhandled rejections) and its
@@ -182,6 +182,19 @@ can carry out the withdrawal. The choice is kept for 6 months.
   other segment is treated as usual, and query values are scrubbed. Not at the `text` level or inside masked regions;
   only your page's code can set it (remote config can't). Don't list private files: an id in the path is how they're
   reached.
+- Images behind your login: the player loads images from IonBlink's origin without the visitor's cookies, so an image
+  your API serves only to a signed-in visitor (an icon at `/api/icon/…`) is broken in the replay. List such paths on
+  your origin and their pixels go into the recording instead: `replay: { inlineImages: ['/api/icon/*'] }` (the same
+  patterns as `publicImages`, at most 20; off by default). Once an `<img>` there has loaded, it is drawn at most
+  128 px on the long side (and at most twice its size on the page) and sent as a WebP data URL (PNG in Safari) of at
+  most 16 KB in place of its URL, its srcset dropped; each URL is encoded once and copies reuse it, at most 256 KB of
+  images go in one snapshot or change and 512 KB per page load, after which the URL goes as usual. Images over 2
+  megapixels are never drawn. Not at the `text` level, inside masked or blocked regions or typed content, inside a
+  `<picture>` or a frame, with a `crossorigin` attribute, or off your origin; a page's own `data:` and `blob:` images (upload previews) stay blocked. Only your page's code can set it.
+  The pixels leave the browser, so list icons and logos, not people's photos or uploads.
+- Signed image URLs (`?sig=…`, `?token=…`) keep their signature scrubbed, on purpose: a signed URL is a credential to
+  the file for as long as it lives, and a replay outlives the visit. Such an image can't load in the player; list its
+  path in `inlineImages` if its pixels may be recorded.
 
 ## First-party proxy
 
@@ -234,7 +247,9 @@ CI fails when a file outgrows its budget (`scripts/size.ts`). How it stays out o
   Requests use `fetch` with `keepalive`; when the page is hidden or left, what is left goes by `sendBeacon`, and so
   does anything captured while it stays hidden, without waiting for the 5 s cadence. No synchronous XHR, ever.
 - Failed requests back off exponentially (2 s to 5 min, with jitter, honouring `Retry-After`). Offline, nothing is
-  tried until the browser is back online; batches wait in IndexedDB for the next page if they must.
+  tried (or beaconed) until the browser is back online; batches wait in IndexedDB for the next page if they must. A
+  beaconed batch waits there too until a request soon after it gets through; if none does, it is sent again (the
+  server keeps one copy per batch id).
 - Every SDK task is timed and reported in `perf` (total main-thread ms, longest task, tasks over 4 and 50 ms), so the
   SDK's own cost is visible per page. Failures are reported once per page as `$sdk_error` and never reach your code.
 

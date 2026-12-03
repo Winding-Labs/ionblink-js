@@ -103,12 +103,17 @@ max(10, 2 × `flush_s`) seconds. `replay: 'off'` stops replay for the rest of th
 - At most 200 events per batch.
 - When the page is hidden or left (`visibilitychange` to hidden, `pagehide`) the SDK sends what is left with
   `sendBeacon`, events batches before replay chunks. Those bodies are **not** gzipped (no `z`): there is no time to
-  compress. Ingest must accept both.
+  compress. Ingest must accept both. Offline (`navigator.onLine === false`) it beacons nothing: the batches wait in
+  the offline queue.
+- A beacon the browser took is not known to have arrived (Android Chrome takes them offline or about to freeze and
+  drops them). The web SDK keeps the batch, in memory and in the offline queue, until a 2xx comes within 30 s of the
+  beacon; a 2xx later than that, on this page or the site's next page load, sends it again by fetch with the same
+  `batch` id.
 
 ## Idempotency and ordering
 
 - `batch` is a UUIDv7 and the idempotency key. A retried batch keeps it; a beacon of a batch that a fetch already
-  delivered repeats it. **Ingest must drop a batch id it has already accepted** (the queue consumer can dedupe per
+  delivered repeats it, and so does a beaconed batch sent again because nothing confirmed it. **Ingest must drop a batch id it has already accepted** (the queue consumer can dedupe per
   `(site, batch)` for a day).
 - `seq` counts per (session, window, lane) from 0, +1 per batch. A gap means a batch is in flight or lost. After a
   split the second half gets a new `batch` and the next free `seq`, so `seq` is unique but not always in time order:
@@ -126,7 +131,7 @@ max(10, 2 × `flush_s`) seconds. `replay: 'off'` stops replay for the rest of th
 | `sdk` | `{ name: 'ionblink-web' \| 'ionblink-react-native', v: '0.1.0', dist?: 'cdn' \| 'npm' }` |
 | `anon` | UUIDv4 anonymous id in first-party storage; new on `reset()` |
 | `person` | the `id` from `identify()`/`set()`, until `reset()` |
-| `session` | UUIDv7; new after 30 min without activity, after 24 h, and on `reset()` |
+| `session` | UUIDv7; new after 30 min without activity, after 24 h, and on `reset()`. Web activity is the visitor's input (pointer, keys, wheel, the page's scroll), page views and `event()` calls, and only while the page is showing: `set()`/`identify()`, `$error`, `$signals`, `$vitals`, `$page_leave`, `$replay` and anything from a hidden page are passive. They go under the current session id and never extend or start one, so a background tab's timer can't keep a visit alive; once the session has ended (30 idle minutes or 24 h, as every tab sees it), they are dropped rather than sent under the ended id |
 | `window` | web: UUIDv7 per browser tab (sessionStorage); React Native replay: UUIDv7 per app launch |
 | `seq` | see above |
 | `mode` | `full` or `replay` |
@@ -147,6 +152,30 @@ batch without `hidden` means the visitor is back. Older SDKs never send it. Thei
 `$page_leave` and `$signals` or `$vitals` last; `flush()` also adds `perf`, so it's only a hint. A tab opened in the
 background sends `hidden: true` from its first batch: it hasn't been seen, so it hasn't left. Nothing is sent when
 nothing is queued at the hide (before the extras chunk loads, or with `$signals` turned off).
+
+**Visibility markers in the replay** (web, Unreleased). The recorder writes rrweb Custom events into the stream when
+the tab hides and when it's visible again, as PostHog's recorder writes "window hidden" / "window visible":
+
+```json
+{ "type": 5, "timestamp": 1764720000000, "data": { "tag": "$hidden", "payload": {} } }
+{ "type": 5, "timestamp": 1764720360000, "data": { "tag": "$visible", "payload": {} } }
+```
+
+`$hidden` is the last event of the chunk the hide itself sends (beaconed with the hide's events batch). Replay stops
+60 s into a hide and starts a new recording (meta and full snapshot) on return; that recording's first event after its
+full snapshot is `$visible`. A recording that starts in a hidden tab (also a restart there: a masking change, another
+person signing in) begins with `$hidden`. A player skips from
+`$hidden` to the next `$visible` (or the next full snapshot) instead of showing a frozen frame; a `$visible` with no
+`$hidden` before it means nothing. Older SDKs write neither.
+
+**More than one full snapshot per recording** (web, Unreleased). Besides the one at the start (and a new recording at
+a rotation, a sign-in as another person, a masking change or a return from the back/forward cache), the recorder
+takes a fresh meta and full snapshot (rrweb's checkout, in a chunk of its own) once, 1 s after the first mutations
+that add more nodes than the first snapshot had (an app shell, then its first render; only in the page load's first
+recording, within its first 30 s), and every 5 minutes while the tab is visible and the visitor clicked, typed or
+scrolled since the last one, until half the page's replay budget is used (full snapshots counted at their real
+length). A player starts from the latest
+full snapshot it has, so a lost chunk blanks the replay until the next one, not for the rest of the page.
 
 ## Phone replays (`ionblink-react-native`)
 
@@ -182,7 +211,7 @@ property values are JSON, strings cut to 1,024 characters, at most 50 properties
 | Event | Payload |
 |---|---|
 | `$page` | `path`, `from?`, `nav` (`load`, `push`, `replace`, `pop`, `hash`, `bfcache`, `manual`), `title?`, `props?` |
-| `$page_leave` | `path`, `ms`, `engaged_ms?`, `scroll_pct?` |
+| `$page_leave` | `path`, `ms`, `engaged_ms?`, `scroll_pct?` (the page's deepest scroll; when the page itself never scrolled, that of its tallest scrolled container at least half the viewport tall) |
 | `$set` | `id?`, `email?`, `name?`, traits |
 | `$consent` | `mode`, `analytics`, `replay`, `source?` |
 | `$click` | `x`, `y`, `target?` (`Target`: tag, masked text, label, role, short selector, masked href, rect) |
@@ -203,7 +232,10 @@ property values are JSON, strings cut to 1,024 characters, at most 50 properties
 **`$signals`** is sent on hide, on `pagehide`, at each SPA page change and every 30 s while there is new input. It is
 counts, medians and coefficients, never coordinate streams: pointer moves and steps resampled to 10 Hz, flicks,
 direction entropy, approach straightness and turning, click offset from the target's centre, press and hover times,
-wheel notches of exactly 100 px, scroll bursts and jumps, key counts and inter-key timing (never keys, and not even
+wheel notches of exactly 100 px, page scrolls (`scrolls`), bursts and jumps, scrolls inside elements (`inner_scrolls`,
+optional: scroll events that moved an element other than the page vertically, at most one a frame, within 1 s of
+pointer, key or wheel input or of that element's last counted scroll (a page scrolling itself isn't counted); absent from older
+SDKs; apps that scroll a div, such as React Native Web, have `scrolls` 0 and their scrolling here), key counts and inter-key timing (never keys, and not even
 counts inside password, email, card or phone fields), paste and insert counts, the share of trusted events, action
 times (`acts`, at most 200), hidden time, and the page's deepest scroll and engaged time so far (`scroll_pct`,
 `engaged_ms`, as `$page_leave` has them, for a page hidden for good without a pagehide). `context.automation` adds

@@ -1,5 +1,73 @@
 # Changelog: ionblink-js
 
+## 0.1.13 - 2026-12-03
+
+From comparing IonBlink's replays with PostHog's on Winding's own sites (2026-12-03):
+
+- Replay marks hidden time: a Custom event `$hidden` when the tab hides (in the chunk the hide sends, by beacon) and
+  `$visible` when it's back, also at the start of the recording that follows a hide long enough to pause replay
+  (60 s). The player showed one frozen frame for the rest of a Dozer visit of 89 minutes with ~33 s visible. Wire
+  format in PROTOCOL.md.
+- Replay takes a fresh full snapshot once, 1 s after the first burst of mutations that outgrows the first snapshot
+  (in the page load's first recording, within its first 30 s), and every 5 minutes while the tab is visible and the
+  visitor clicked, typed or scrolled since the last one (a ticking clock or a carousel alone doesn't count), until half
+  the page budget is used, counting each full snapshot at its real length. IonRift's first snapshot was its 32-node HTML
+  shell; the chunk with React's first render never arrived, and 165 s played blank.
+- A recording restarted in a hidden tab (a masking change, another person signing in) starts with `$hidden` too.
+- Replay that stopped for good on a page (the recorder threw, declined as a crawler or for a DOM too large, its chunk
+  didn't load, or the page budget) is no longer tried again at each tab switch or back/forward-cache return.
+- Replay starts sooner: the replay chunk loads right after the page's load event (or 3 s into the page), no longer
+  also waiting for an idle moment (up to 3 s more on a busy page), and a fresh cached config that records everyone,
+  on a page that sets no replay options, loads it alongside the extras chunk instead of after it. A local throttled
+  run (Slow 4G, 4x CPU, the SDK added after the load event as ePlan does) sent the first replay chunk ~0.3 s sooner on
+  a first visit and ~0.4 s sooner for a returning visitor whose chunks aren't cached (a new release).
+- Core 10,906 -> 10,940 bytes brotli (budget unchanged), extras chunk 8,741 -> 8,659, replay chunk 24,562 -> 24,790
+  (budget 24.25 KB), npm initial 11,386 -> 11,428 (budget 11.17 KB).
+From replays that lost batches in production (2026-12-02):
+
+- A beacon the browser took no longer counts as delivered. Android Chrome takes `sendBeacon` calls while offline or
+  about to freeze and then drops them: one IonCipher session lost 16 events batches (15 clicks among them) and 6
+  replay chunks, one holding the full snapshot that 38,617 later changes needed. A beaconed batch now stays queued, in
+  memory and in the offline queue (marked, with its time), until a 2xx comes within 30 s of the beacon. A later 2xx,
+  on the same page or the site's next page load, sends it again by fetch with the same batch id (ingest keeps one copy
+  per batch id).
+- Nothing is beaconed while `navigator.onLine` is false: the offline queue keeps it and it goes once online.
+- The offline queue (50 records) makes room by dropping a beaconed batch first, then the oldest never sent, and a
+  replay chunk with a full snapshot last. It used to drop the oldest, which is the full snapshot of a recording sent
+  while the network fails.
+- Replay waits for a tab's first time shown: a page prerendered or opened in the background and hidden since load
+  recorded the app's empty shell and nothing after it (IonRift). It starts on the first `visibilitychange` to visible
+  or `prerenderingchange`. Events are captured as before.
+- Core 10,906 -> 10,993 bytes brotli (budget 10.75 KB), extras chunk 8,741 -> 8,834 (budget 8.65 KB).
+- `replay.inlineImages` (off by default): same-origin path patterns, like `publicImages`, of images only the visitor's
+  login can load. The player loads images without the visitor's cookies, so an icon behind the site's API auth was
+  broken in every replay (Burst's `/api/icon/*`: 21–41 of 27–43 images a frame; IonCipher's repo icons). Once such an
+  `<img>` has loaded, its pixels go in place of its URL as a WebP data URL (PNG in Safari), at most 128 px on the long
+  side and twice its rendered size, at most 16 KB an image, 256 KB of images an event (counted in the replay's size
+  estimate) and 512 KB a page load. Each URL is encoded once a page load and copies reuse it; an image over 2
+  megapixels is never drawn. An image still loading goes as its own src change when it has. Never at the `text` level,
+  inside masked or blocked regions or typed content, inside a `<picture>` or a frame, with a `crossorigin` attribute,
+  or off the page's origin; a page's own `data:` and `blob:` images stay blocked as upload previews. Only
+  the page's code can set it, never remote config. Signed URLs keep their signature scrubbed (a credential); a site
+  lists their path here instead if their pixels may be recorded.
+- Replay chunk 24,562 -> ~25,129 bytes brotli (budget 24 -> 24.6 KB).
+From comparing IonBlink's data with PostHog's on our own sites (2026-12-02):
+
+- `$signals` counts scrolling inside elements as `inner_scrolls` (optional on the wire): scroll events that moved an
+  element other than the page vertically, at most one a frame, within 1 s of pointer, key or wheel input (or of that
+  element's last counted scroll, for touch drags and momentum): a chat view scrolling itself to the bottom or a ticker
+  isn't the visitor. React Native Web and app shells scroll a div, so
+  `scrolls` said 0 (a ClassMetric visit: 78 scrolls in the replay, `scrolls: 0` in every `$signals`; another: 239
+  wheel events, 0 scrolls). They also count toward engaged time. `scroll_pct` (in `$signals` and `$page_leave`) is
+  still the page's depth, but when the page itself never scrolled it is the deepest of its tallest scrolled container
+  (at least half the viewport tall), not a fixed 100.
+- `set()`/`identify()` and `$error` are passive, as `$signals` and `$page_leave` are, and nothing from a hidden page
+  counts as activity: they never extend or start a session. An app calling `set()` every 60 s from a background tab
+  kept one visit alive for 10,504 s, hidden after 85 s. Once the session has ended (30 idle minutes or 24 h, as
+  every tab sees it), passive events are dropped: sent under the ended id, each would reopen it on the server.
+- Core 10,906 -> ~10,947 bytes brotli (budget 10.69 -> 10.71 KB); extras chunk 8,741 -> ~8,971 bytes (budget 8.56 ->
+  8.78 KB; it loads lazily); npm initial 11,386 -> ~11,441 (budget 11.14 -> 11.19 KB).
+
 ## 0.1.12 - 2026-12-02
 
 - Masking level `off`: nothing in a replay is masked but password, email, phone, card, one-time-code and hidden fields
@@ -12,7 +80,6 @@
 - A password field that a "show password" toggle turned into text (rrweb's `data-rr-is-password`) counts as a password
   field at every level, and a mask around a same-origin `<iframe>` covers the frame's document.
 - 0.1.11 and older ignore a level they don't know and keep `inputs`.
-
 ## 0.1.11 - 2026-12-03
 
 From watching IonBlink's replays of every Winding site next to PostHog's (2026-12-02/03):
