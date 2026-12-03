@@ -1,7 +1,7 @@
 // Delivery: one request in flight per lane, gzip through CompressionStream when available, retry with backoff,
-// split on 413, stop on 401/403, sendBeacon when the page is hidden or left (never offline), and an offline queue that survives
-// the page (IndexedDB). A beacon the browser took stays queued until CONFIRM_MS later, when a page that wasn't frozen
-// meanwhile drops it; after a freeze it goes again by fetch (ingest keeps one copy per batch id).
+// split on 413, stop on 401/403, sendBeacon when the page is hidden or left (never offline), and an offline queue that
+// survives the page (IndexedDB). A beacon the browser took stays queued, marked, for CONFIRM_MS: delivered then unless
+// the page froze meanwhile (Android drops such beacons), else it goes again by fetch (ingest keeps one copy per batch id).
 // Everything environment-specific is injected so the logic is testable.
 
 import { LIMITS, type BatchAnswer, type ReplayChunk, type WebBatch } from './protocol'
@@ -21,23 +21,15 @@ export interface StoredItem {
   b: Outgoing
   /** created, ms */
   c: number
-  /** handed to sendBeacon at, ms: not yet confirmed */
+  /** handed to sendBeacon at, ms (not yet confirmed: the next page load sends it again) */
   s?: number
 }
 
-/** The offline queue, shared by the site's tabs: a page owns the records it writes (idb.ts). */
 export interface QueueStore {
   put(id: string, rec: StoredItem): void
   del(id: string): void
-  /** The records whose page is gone (left, or stopped beating), made this page's. */
   all(): Promise<StoredItem[]>
   clear(): void
-  /** This page is alive and holds records: other pages leave them alone. */
-  beat(): void
-  /** This page is leaving: its records are the next page's. */
-  gone(): void
-  /** Before a stored batch goes: false when another page took it (or confirmed it); else no longer marked beaconed. */
-  take(id: string): Promise<boolean>
 }
 
 export interface TransportDeps {
@@ -69,20 +61,16 @@ interface Item {
   /** The running send, so flush() can wait for it. */
   p?: Promise<void>
   stored: boolean
-  /** Handed to sendBeacon at, ms (`at` is Infinity meanwhile): confirmed or sent again CONFIRM_MS later. */
+  /** Handed to sendBeacon at, ms (`at` is Infinity meanwhile): confirmed, or sent again, CONFIRM_MS later. */
   bt?: number
 }
 
 export const MAX_TRIES = 8
 export const MAX_AGE_MS = 24 * 60 * 60 * 1000
-/** A beacon is confirmed this long after it when the page wasn't frozen meanwhile (no `freeze`, and the timer fired
- *  within 2 × CONFIRM_MS). Android Chrome takes beacons offline or about to freeze and drops them (IonCipher,
- *  2026-12-02: 16 events batches and 6 replay chunks, one with the restart's full snapshot): after a freeze the batch
- *  goes again by fetch. A response can't tell: one that comes soon after a page returns from a freeze proves nothing
- *  about beacons from before it. */
+/** A beacon counts as delivered this long after it when the page wasn't frozen meanwhile: no `freeze`, and the check
+ *  not late (within 2 × CONFIRM_MS). Android Chrome takes beacons offline or about to freeze and drops them (IonCipher,
+ *  2026-12-02: 16 events batches and 6 replay chunks, one with a restart's full snapshot). */
 export const CONFIRM_MS = 5000
-/** While it holds stored records a page beats this often, so other pages leave them alone (idb.ts OWNER_MS). */
-export const BEAT_MS = 4000
 
 const offline = (): boolean => typeof navigator !== 'undefined' && navigator.onLine === false
 
@@ -99,7 +87,7 @@ export interface Transport {
   pump(): Promise<void>
   /** Page hidden or left: hand everything not already on the wire to sendBeacon, uncompressed; what the browser
    *  refuses (over its keepalive quota, or over maxBody), and everything while offline, goes to the offline queue and
-   *  stays queued here. What it takes stays in both, marked, until a 2xx confirms it (CONFIRM_MS). */
+   *  stays queued here. What it takes stays in both, marked, until it is confirmed (CONFIRM_MS). */
   beaconAll(): void
   /** Re-queue batches a previous page left in the offline queue. */
   restore(): Promise<void>
@@ -139,45 +127,36 @@ export function createTransport(d: TransportDeps): Transport {
     if (!d.store || (it.stored && !s)) return
     it.stored = true
     d.store.put(it.b.batch, { b: it.b, c: it.c, s })
-    beating || beat()
   }
-  let beating = false
-  let froze = 0
-  const beat = (): void => {
-    beating = false
-    if (stopped || !d.store || !q.some((x) => x.stored)) return
-    d.store.beat()
-    beating = true
-    d.schedule(beat, BEAT_MS)
-  }
-  /** The page wasn't frozen since the beacon: it went (or the page is leaving now, when a beacon goes from the browser). */
-  const fine = (x: Item, t: number): boolean => froze < x.bt! && t - x.bt! <= 2 * CONFIRM_MS
-  const confirm = (): void => {
-    const t = d.now()
-    for (const x of q.slice())
-      if (x.bt && t - x.bt >= CONFIRM_MS) {
-        if (fine(x, t)) remove(x)
-        else {
-          // frozen since: send it again, if it is still this page's (another page takes the records of one that stopped
-          // beating, and sends them) and so no longer marked beaconed
-          x.bt = 0
-          const go = (ok: boolean): void => {
-            ok ? (x.at = 0) : ((x.stored = false), remove(x))
-            void pump()
-          }
-          d.store ? d.store.take(x.b.batch).then(go) : go(true)
-        }
-      }
-  }
+
+  let froze = 0 // the last `freeze`
+  let cached = 0 // the last pagehide into the back/forward cache: Chrome freezes the page right after, and its beacons
+  // go from the browser
+  let checking = false
   addEventListener('freeze', () => (froze = d.now()), true)
-  // left, not into the back/forward cache (that freezes): its beacons go from the browser, past the page. Not a capture
-  // listener, so it runs after the core's, which beacons what is left
-  addEventListener('pagehide', (e) => {
-    if (stopped || (e as PageTransitionEvent).persisted) return
+  addEventListener('pagehide', (e) => (e as PageTransitionEvent).persisted && (cached = d.now()), true)
+  /** Each beacon CONFIRM_MS on: delivered (dropped here and on disk), or, after a freeze or a late check, sent again by
+   *  fetch and no longer marked on disk. Runs again while a beacon waits. */
+  function check(): void {
+    checking = false
     const t = d.now()
-    for (const x of q.slice()) if (x.bt && fine(x, t)) remove(x)
-    d.store && d.store.gone()
-  })
+    let next = Infinity
+    for (const x of q.slice())
+      if (!x.bt) continue
+      else if (t - x.bt < CONFIRM_MS) next = Math.min(next, x.bt)
+      else if (cached >= x.bt || (froze < x.bt && t - x.bt <= 2 * CONFIRM_MS)) remove(x)
+      else {
+        x.bt = x.at = 0
+        x.stored = false
+        store(x)
+      }
+    if (next < Infinity) arm2(next + CONFIRM_MS - t)
+    void pump()
+  }
+  const arm2 = (ms: number): void => {
+    checking = true
+    d.schedule(check, ms)
+  }
 
   function handle(it: Item, res: Res, size: number): void {
     const s = res.status
@@ -306,17 +285,17 @@ export function createTransport(d: TransportDeps): Transport {
         if (t - r.c > MAX_AGE_MS) d.store.del(r.b.batch)
         continue
       }
-      // a beacon its page never confirmed goes again too
       q.push({ b: r.b, c: r.c, tries: 0, at: 0, flying: false, stored: true })
     }
-    beating || beat()
     void pump()
   }
 
   return {
     enqueue(b) {
       if (stopped) return
-      q.push({ b, c: d.now(), tries: 0, at: 0, flying: false, stored: false })
+      const it: Item = { b, c: d.now(), tries: 0, at: 0, flying: false, stored: false }
+      q.push(it)
+      if (offline()) store(it) // now: a write at pagehide may never land (Chromium, same-tab navigation)
       void pump()
     },
     pump,
@@ -336,9 +315,9 @@ export function createTransport(d: TransportDeps): Transport {
           bytes += json.length
           it.at = Infinity
           store(it, (it.bt = d.now()))
+          checking || arm2(CONFIRM_MS)
         } else store(it)
       }
-      d.schedule(confirm, CONFIRM_MS)
     },
     restore,
     attach(st) {

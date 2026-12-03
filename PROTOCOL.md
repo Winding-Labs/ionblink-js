@@ -104,13 +104,13 @@ max(10, 2 × `flush_s`) seconds. `replay: 'off'` stops replay for the rest of th
 - When the page is hidden or left (`visibilitychange` to hidden, `pagehide`) the SDK sends what is left with
   `sendBeacon`, events batches before replay chunks. Those bodies are **not** gzipped (no `z`): there is no time to
   compress. Ingest must accept both. Offline (`navigator.onLine === false`) it beacons nothing: the batches wait in
-  the offline queue.
+  the offline queue (written as they are queued, since a write at `pagehide` may never land).
 - A beacon the browser took is not known to have arrived (Android Chrome takes them offline or about to freeze and
-  drops them). The web SDK keeps the batch, in memory and in the offline queue, for 5 s. If the page wasn't frozen
-  meanwhile (no `freeze` event, and the 5 s timer fired on time) the beacon counts as delivered; after a freeze the
-  batch goes again by fetch with the same `batch` id. A page that is left (not into the back/forward cache) counts
-  its beacons as delivered: the browser sends them past the page. What a page leaves in the offline queue, the next
-  page load of the site (or another tab, once that page has stopped beating for 10 s) sends with the same ids.
+  drops them). The web SDK keeps the batch, in memory and in the offline queue, marked, for 5 s. If the page wasn't
+  frozen meanwhile (no `freeze` event, and the check ran on time) the beacon counts as delivered; after a freeze the
+  batch goes again by fetch with the same `batch` id. A `freeze` right after a `pagehide` into the back/forward cache
+  doesn't count: those beacons go from the browser. The next page load of the site sends what the offline queue
+  holds, beaconed batches it never confirmed included, with the same ids.
 
 ## Idempotency and ordering
 

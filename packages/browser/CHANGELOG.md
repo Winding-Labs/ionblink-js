@@ -28,23 +28,21 @@ From replays that lost batches in production (2026-12-02):
 - A beacon the browser took no longer counts as delivered. Android Chrome takes `sendBeacon` calls while offline or
   about to freeze and then drops them: one IonCipher session lost 16 events batches (15 clicks among them) and 6
   replay chunks, one holding the full snapshot that 38,617 later changes needed. A beaconed batch now stays queued, in
-  memory and in the offline queue (marked, with its time), for 5 s: if the page wasn't frozen meanwhile (no `freeze`,
-  the timer on time) it counts as delivered; after a freeze it goes again by fetch with the same batch id (ingest keeps
-  one copy per batch id), unless another page already took it. A page that is left counts its beacons as delivered.
-- The offline queue is shared safely by the site's tabs: each page owns the records it writes and beats every 4 s
-  while it holds some; another tab or the next page load takes only the records of a page that left or stopped
-  beating for 10 s. A batch was sent three times when two tabs were open. Eviction reads a small metadata store,
-  never the batches (a full snapshot can be MBs). The database moves to version 2; a tab of an older version keeps
-  its queue in memory.
-- Nothing is beaconed while `navigator.onLine` is false: the offline queue keeps it and it goes once online.
-- The offline queue (50 records) makes room by dropping a beaconed batch first, then the oldest never sent, and a
-  replay chunk with a full snapshot last. It used to drop the oldest, which is the full snapshot of a recording sent
-  while the network fails.
+  memory and in its offline-queue record (marked with its time), for 5 s: if the page wasn't frozen meanwhile (no
+  `freeze`, the check on time) it counts as delivered; after a freeze it goes again by fetch with the same batch id
+  (ingest keeps one copy per batch id) and its record is no longer marked. The `freeze` Chrome fires right after a
+  pagehide into the back/forward cache doesn't count. The next page load sends what the offline queue holds, as
+  before, beacons never confirmed included. The queue's database, restore and tabs are unchanged from 0.1.12.
+- Nothing is beaconed while `navigator.onLine` is false, and a batch queued while offline goes into the offline queue
+  at once: a write at pagehide may never land (Chromium, same-tab navigation). It goes once online.
+- The offline queue (50 records) makes room by dropping the oldest, a replay chunk with a full snapshot last. It used
+  to drop the oldest first, which is the full snapshot of a recording sent while the network fails. A transaction that
+  aborts no longer leaves its caller waiting.
 - Replay waits for a tab's first time shown: a page prerendered or opened in the background and hidden since load
   recorded the app's empty shell and nothing after it (IonRift). It starts on the first `visibilitychange` to visible
   or `prerenderingchange`. Events are captured as before.
-- Core 11,060 -> ~11,209 bytes brotli (budget 10.97 KB), extras chunk 9,027 -> 9,356 (budget 9.15 KB) for the above, measured
-  on the merged 0.1.12.
+- Core ~11,169 bytes brotli (budget 10.93 KB), extras chunk ~9,049 (budget 8.86 KB), npm initial ~11,635 (budget
+  11.38 KB), measured on the merged 0.1.13.
 - `replay.inlineImages` (off by default): same-origin path patterns, like `publicImages`, of images only the visitor's
   login can load. The player loads images without the visitor's cookies, so an icon behind the site's API auth was
   broken in every replay (Burst's `/api/icon/*`: 21–41 of 27–43 images a frame; IonCipher's repo icons). Once such an
