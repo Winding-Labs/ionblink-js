@@ -22,10 +22,14 @@ export const rank = (m: CaptureMode): number => MODES.indexOf(m)
 export const minMode = (a: CaptureMode, b: CaptureMode): CaptureMode => (rank(a) <= rank(b) ? a : b)
 export const isMode = (m: unknown): m is CaptureMode => MODES.indexOf(m as CaptureMode) >= 0
 
-/** Masking levels, least to most strict. Remote config can only make the level stricter. */
-export const ORDER: MaskLevel[] = ['inputs', 'controls', 'text']
+/** Masking levels, least to most strict. */
+export const ORDER: MaskLevel[] = ['off', 'inputs', 'controls', 'text']
 export const stricter = (a: MaskLevel, b: MaskLevel | undefined): MaskLevel =>
   b && ORDER.indexOf(b) > ORDER.indexOf(a) ? b : a
+/** The level a recording uses: the page's (or app's) own level raised by the site's setting; with no own level, the
+ *  site's setting (`off` included); `before` until the site's setting is known. */
+export const levelOf = (own: MaskLevel | undefined, site: MaskLevel | undefined, before: MaskLevel): MaskLevel =>
+  own ? stricter(own, site) : site || before
 
 /** EEA (incl. EU overseas departments), UK, Switzerland, and the zones that cover Quebec. Unknown or UTC counts as
  *  "requires consent": a wrong guess only ever errs towards asking. The server's answer replaces this guess. */

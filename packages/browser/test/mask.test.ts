@@ -1,6 +1,6 @@
 // Masking never leaks a password, an email or a card number: not in autocapture, not in replay, not even a length.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { isSensitive, labelFor, looksSensitive, maskAttrsFn, maskInputFn, maskTextFn, publicPaths, replayOptions, SENSITIVE, textFor } from '../src/mask'
+import { isSensitive, labelFor, looksSensitive, inputFn, maskAttrsFn, maskTextFn, publicPaths, replayOptions, SENSITIVE, textFor } from '../src/mask'
 import { SENSITIVE_CASES } from './cases'
 import { createAuto } from '../src/auto'
 import { start as startReplay } from '../src/replay'
@@ -52,9 +52,33 @@ describe('sensitive fields', () => {
   test('replay input masking: sensitive fields get a fixed placeholder with no length; others stars', () => {
     form()
     const pw = document.querySelector('[name=password]') as HTMLElement
-    expect(maskInputFn('hunter2-Secret!', pw)).toBe('********')
-    expect(maskInputFn('x', pw)).toBe('********')
-    expect(maskInputFn('Jane', document.querySelector('[name=first_name]') as HTMLElement)).toBe('****')
+    const first = document.querySelector('[name=first_name]') as HTMLElement
+    const inputs = inputFn('inputs', '')
+    expect(inputs('hunter2-Secret!', pw)).toBe('********')
+    expect(inputs('x', pw)).toBe('********')
+    expect(inputs('Jane', first)).toBe('****')
+    expect(inputFn('controls', '')('Jane', first)).toBe('****')
+  })
+
+  test('at off, input values stay (scrubbed); sensitive fields, masked elements and unknown elements do not', () => {
+    form()
+    const off = inputFn('off', ',.extra')
+    const first = document.querySelector('[name=first_name]') as HTMLElement
+    expect(off('hunter2-Secret!', document.querySelector('[name=password]') as HTMLElement)).toBe('********')
+    expect(off('Jane', first)).toBe('Jane')
+    expect(off('jane.doe@example.com', first)).toBe('********************')
+    expect(off('Jane', null)).toBe('****')
+    first.classList.add('extra')
+    expect(off('Jane', first)).toBe('****')
+    first.classList.remove('extra')
+    first.setAttribute('data-ib-mask', '')
+    expect(off('Jane', first)).toBe('****')
+    const attrs: Record<string, unknown> = { value: '1 Main St' }
+    maskAttrsFn('off', '')(attrs, document.querySelector('[name=shipping_address]'), false)
+    expect(attrs.value).toBe('1 Main St')
+    const card: Record<string, unknown> = { value: '4242 4242 4242 4242' }
+    maskAttrsFn('off', '')(card, document.querySelector('[name=cardNumber]'), false)
+    expect(card.value).toBe('********')
   })
 
   test('replay text masking by level', () => {
@@ -63,6 +87,7 @@ describe('sensitive fields', () => {
     const btn = document.querySelector('#who') as HTMLElement
     const inputs = maskTextFn('inputs', '')
     expect(inputs('Contact jane.doe@example.com', p)).toBe('Contact ********************')
+    expect(maskTextFn('off', '')('Contact jane.doe@example.com', p)).toBe('Contact ********************') // scrubbed at every level
     const controls = maskTextFn('controls', '')
     expect(controls('Hello there', p)).toBe('***** *****')
     expect(controls('Pay now', document.querySelector('button[type=submit]') as HTMLElement)).toBe('Pay now')
@@ -70,10 +95,11 @@ describe('sensitive fields', () => {
     expect(maskTextFn('text', '')('Pay now', btn)).toBe('*** ***')
   })
 
-  test('typed text in a contenteditable region or a designMode document is masked at every level', () => {
+  test('typed text in a contenteditable region or a designMode document is masked at every level but off', () => {
     document.body.innerHTML = '<div contenteditable="true"><p id="draft">My diagnosis is X</p><span contenteditable="false" id="chip">@Jane</span></div><p id="plain">Plain</p>'
     const draft = document.getElementById('draft') as HTMLElement
     for (const level of ['inputs', 'controls', 'text'] as MaskLevel[]) expect(maskTextFn(level, '')('My diagnosis is X', draft)).toBe('** ********* ** *')
+    expect(maskTextFn('off', '')('My diagnosis is X', draft)).toBe('My diagnosis is X')
     expect(maskTextFn('inputs', '')('@Jane', document.getElementById('chip') as HTMLElement)).toBe('*****') // an island inside the editor
     expect(maskTextFn('inputs', '')('Plain', document.getElementById('plain') as HTMLElement)).toBe('Plain')
     document.designMode = 'on'

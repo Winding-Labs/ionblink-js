@@ -181,7 +181,8 @@ player as web replays (they are rrweb events: one `<img>` per frame, PROTOCOL.md
   native control), since it can't tell what that view draws. Text inputs (password, one-time-code, card, email, phone,
   name and address fields among them), web views, maps, video, GPU-drawn views (Skia), PDFs, native charts and
   SwiftUI or Jetpack Compose views are masked at every level, and touches on password, code and card fields are never
-  recorded. The site's masking level can only make it stricter.
+  recorded. Without an app level the site's masking level in IonBlink decides (`off`, the default, is `inputs` on a
+  phone); an app level is a floor the site's can only raise.
 
   ```tsx
   import { IonBlinkMask, IonBlinkUnmask } from 'ionblink-react-native'

@@ -1,6 +1,14 @@
 # Changelog: ionblink-react-native
 
-## 0.1.2 - Unreleased
+## 0.1.3 - 2026-12-02
+
+- Masking level `off` from the site's setting. Without `replay.mask` the site's masking setting in IonBlink now decides
+  the level (it was always `text` unless the app asked for less); `off`, the default for a site, masks a phone's
+  frames at `inputs` (text inputs, sensitive fields, web views, maps, video and views marked no-capture), since the
+  native side can't tell what's typed into a text input. With no level from the site, still `text`. An app's own
+  `replay.mask` is still a floor the site's setting can only raise. 0.1.2 ignores `off` and keeps `text`.
+
+## 0.1.2 - 2026-12-02
 
 **Adds a native module** for session replay (`expo-module.config.json`, an iOS pod that depends on libwebp, an Android
 module), linked by Expo modules autolinking (an Expo SDK app, or a bare app with expo-modules-core). An app that

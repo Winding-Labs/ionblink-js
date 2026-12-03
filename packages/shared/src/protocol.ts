@@ -66,11 +66,13 @@ export const LIMITS = {
  *  session replay. Default before consent in the EEA, UK, Switzerland and Quebec is `basic`. */
 export type CaptureMode = 'off' | 'basic' | 'full' | 'replay'
 
-/** Masking levels, one vocabulary on every platform. `inputs`: input values, never-captured
- *  fields and PII patterns are hidden (the web default, signed in or out). `controls`: also all text except the labels
- *  of interactive controls. `text`: all text and all images (the phone default). Password, card,
- *  one-time-code, email and phone fields are never captured at any level, not even their length. */
-export type MaskLevel = 'inputs' | 'controls' | 'text'
+/** Masking levels, one vocabulary on every platform, least to most strict. `off`: nothing is masked but the
+ *  never-captured fields, PII patterns and elements the page marks (`ib-mask`, `ib-block`); on phones text inputs stay
+ *  covered too. `inputs`: also every input value (the web default before the site's setting is known). `controls`: also
+ *  all text except the labels of interactive controls. `text`: all text and all images (the phone default before the
+ *  site's setting is known). Password, card, one-time-code, email and phone fields are never captured at any level, not
+ *  even their length. */
+export type MaskLevel = 'off' | 'inputs' | 'controls' | 'text'
 
 export type Lane = 'events' | 'replay' | 'basic' | 'server'
 
@@ -585,7 +587,8 @@ export interface WebPerf {
  *  only make the SDK quieter or more private, with one exception the site's owner sets in IonBlink (and audits there):
  *  `replay.console` and `replay.network` add console lines and request timings to sessions that are recorded anyway,
  *  through the SDK's own inspector chunk (loaded from where the other chunks load, with integrity), and the page's init
- *  options can refuse them. It can't change where data goes, load code from anywhere else, or lower masking. */
+ *  options can refuse them. Its `replay.mask` is the site's masking setting: it decides the level when the page sets
+ *  none, and only raises a level the page set. It can't change where data goes or load code from anywhere else. */
 export interface RemoteConfig {
   /** The visitor's region needs consent before `full` (EEA, UK, CH, Quebec, unknown). Server-side from the request's
    *  country; until it arrives the web SDK guesses from the timezone. */
@@ -594,7 +597,8 @@ export interface RemoteConfig {
     /** 0..1: share of sessions recorded, decided by fnv1a(session id). Default 0 when absent (fails closed). */
     sample: number
     on?: boolean
-    /** Raises the masking level (the stricter of site and config wins). */
+    /** The site's masking level: the level when the page or app sets none, otherwise the stricter of the two. An SDK
+     *  older than `off` ignores a level it doesn't know and keeps its own default. */
     mask?: MaskLevel
     /** Extra selectors (≤ 50, ≤ 200 chars each). */
     mask_selectors?: string[]

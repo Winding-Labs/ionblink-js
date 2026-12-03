@@ -41,8 +41,8 @@ setup screen. Otherwise:
 8. **Check it.** Run the app, open a page, and look at the console: with `debug` on (default on localhost) the SDK
    logs what it sends, and any problem (a wrong key, a CSP block, an origin IonBlink doesn't know) says what to fix.
    In the Network tab, `POST …/v1/batch` should answer 202.
-9. **Never** send passwords, tokens, or what people type as event properties. Masking is on by default: don't turn it
-   down. Name custom events as "Object Action" (`Report Exported`) with a few useful props.
+9. **Never** send passwords, tokens, or what people type as event properties. Password, card, email, phone and code
+   fields are never recorded; mark anything else private with `data-ib-mask` (or `data-ib-block`). Name custom events as "Object Action" (`Report Exported`) with a few useful props.
 
 ## Part 2: work on this repository
 
@@ -63,8 +63,10 @@ bun run --cwd packages/browser demo   # mock ingest + demo pages on http://local
   Bump `VERSION` there with `package.json`.
 - Public API changes need: types and JSDoc, a test, the package README, and a line in its `CHANGELOG.md`.
 - The SDK must never throw into the host app: wrap new public methods with `guard()` (browser) like the others.
-- Privacy rules are tests, not suggestions: never capture input values, never weaken masking from remote config, never
-  add a field to the wire format without updating `PROTOCOL.md` and the protocol types.
+- Privacy rules are tests, not suggestions: never capture sensitive fields (mask.ts SENSITIVE) or marked elements at
+  any level, never send an input value in an event, never let remote config lower a level the page or app set itself
+  (it decides only when they set none: consent.ts `levelOf`), never add a field to the wire format without updating
+  `PROTOCOL.md` and the protocol types.
 - CI runs only typecheck, unit tests, build and size. Don't add jobs, browsers or e2e suites to CI.
 - Don't add runtime dependencies without a strong reason: the browser SDK has one (`@rrweb/record`, loaded lazily).
 - Console and network capture stay off unless the site's remote config says `true`, never record the SDK's own

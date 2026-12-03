@@ -2,7 +2,7 @@
 
 > IonBlink is product analytics built for agents: it watches every visitor to a site or app, people and AI agents alike, and says who will buy, who is stuck and where agents fail. This repository holds its MIT-licensed SDKs for the browser (ionblink-js, also served as a script tag at https://api.ionblink.com/sdk/v1.js), React and Next.js (ionblink-react), and React Native and Expo (ionblink-react-native). Server events use ionblink-node, in its own repository.
 
-Key facts: start with `ionblink.init('ib_pk_…')` (a public site key) or `<IonBlinkProvider siteKey="ib_pk_…">`; identify with your own user id, never an email (`ionblink.set({ id, email, name })`, `ionblink.reset()` on sign-out); inputs are masked by default; secret keys (`ib_sk_…`) never go in client code.
+Key facts: start with `ionblink.init('ib_pk_…')` (a public site key) or `<IonBlinkProvider siteKey="ib_pk_…">`; identify with your own user id, never an email (`ionblink.set({ id, email, name })`, `ionblink.reset()` on sign-out); password, card, email, phone and code fields are never captured, and how much else replay masks is the site's setting (`off` by default); secret keys (`ib_sk_…`) never go in client code.
 
 ## Install and use
 

@@ -1,5 +1,16 @@
 # Changelog: ionblink-js
 
+## 0.1.12 - 2026-12-02
+
+- Masking level `off`: nothing in a replay is masked but password, email, phone, card, one-time-code and hidden fields
+  (never captured at any level), the PII the scrubber removes from all text, and elements the page marks
+  (`data-ib-mask`, `data-ib-block`, PostHog's marks). Input values and typed editor text are recorded, scrubbed like
+  page text. Autocapture still never sends an input value.
+- Without a `mask` option the site's masking setting in IonBlink now decides the level, `off` included (`off` is the
+  default for a site). Until the site's setting is known the level is `inputs`, and the recording starts again when it
+  arrives at a different level. A page's own `mask` is still a floor the site's setting can only raise.
+- 0.1.11 and older ignore a level they don't know and keep `inputs`.
+
 ## 0.1.11 - 2026-12-03
 
 From watching IonBlink's replays of every Winding site next to PostHog's (2026-12-02/03):
