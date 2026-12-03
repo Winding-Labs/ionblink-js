@@ -34,6 +34,7 @@ export function start(api: XApi, navStart: number): XHandle {
   if (!hasReporter()) setReporter(api.report)
   const sig = createSignals(navStart)
   const auto = createAuto(api)
+  const rp = createReplay(api)
   const vit = typeof PerformanceObserver !== 'undefined' ? watchVitals() : null
   const c = api.collect
   // page engagement: visible time, gaps between inputs capped at 5 s; and the deepest scroll
@@ -71,6 +72,7 @@ export function start(api: XApi, navStart: number): XHandle {
     // never-captured fields (password, card, otp, email, phone): no key timing either
     keydown: (e: KeyboardEvent, t) => {
       act(t)
+      auto.key(e, t)
       if (c() && !isSensitive(e.target as Element)) sig.key(t, e.key === 'Backspace', e.isTrusted)
     },
     input: (e: InputEvent, t) => {
@@ -94,8 +96,14 @@ export function start(api: XApi, navStart: number): XHandle {
         if (c()) sig.scroll(y, t, window.innerHeight)
       })
     },
-    copy: () => c() && sig.copy(),
-    paste: () => c() && sig.paste(),
+    copy: (e: ClipboardEvent, t) => {
+      auto.copy(e, t)
+      if (c()) sig.copy()
+    },
+    paste: (e: ClipboardEvent, t) => {
+      auto.paste(e, t)
+      if (c()) sig.paste()
+    },
     focusin: (e: FocusEvent, t) => auto.field(e.target, 'focus', t),
     focusout: (e: FocusEvent, t) => auto.field(e.target, 'blur', t),
     submit: (e: Event, t) => auto.submit(e, t),
@@ -114,7 +122,10 @@ export function start(api: XApi, navStart: number): XHandle {
       lastA = 0
       if (c()) sig.visibility(!!hidden, t)
     },
-    nav: (_e: Event, t) => {
+    // `bf`: the page came back from the back/forward cache. The player is showing the page visited since, so the
+    // recording starts again with a full snapshot of this one (a no-op when it isn't recording)
+    nav: (_e: Event, t, bf) => {
+      if (bf) rp.restart()
       eng = lastA = 0
       maxY = window.scrollY || 0
       sig.reset(t)
@@ -133,6 +144,6 @@ export function start(api: XApi, navStart: number): XHandle {
     vitals: () => (vit ? vit.read() : {}),
     automation: readAutomation,
     queue: (name) => openQueue(name),
-    replay: createReplay(api),
+    replay: rp,
   }
 }

@@ -685,7 +685,7 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
     on(w, 'pageshow', (e: PageTransitionEvent) => {
       if (!e.persisted || mode === 'off') return
       const t = now()
-      fwd('nav', null, undefined, t)
+      fwd('nav', null, 1, t) // 1: from the back/forward cache (the recording starts again: x.ts)
       vitalsSent = true
       if (mode === 'basic') basic = { view: 1, names: {}, first: false }
       startPage('bfcache', t)

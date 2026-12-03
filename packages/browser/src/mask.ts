@@ -252,7 +252,8 @@ export function maskAttrsFn(level: MaskLevel, extraMask: string, pub?: (u: URL) 
       else if (LINK_ATTR.test(n)) {
         const scheme = /^\s*([a-z][\w+.-]*):/i.exec(v)
         const sc = scheme ? scheme[1]!.toLowerCase() : ''
-        a[k] = sc === 'javascript' ? '#' : sc && sc !== 'http' && sc !== 'https' ? sc + ':*' : maskUrl(v).url || '#'
+        // a fragment on its own (an SVG <use href="#icon">, an in-page anchor) points into the page: kept as is
+        a[k] = /^#[\w-]{1,100}$/.test(v) && scrub(v) === v ? v : sc === 'javascript' ? '#' : sc && sc !== 'http' && sc !== 'https' ? sc + ':*' : maskUrl(v).url || '#'
       } else if (SRC_ATTR.test(n)) {
         const p = pubOf(el, n)
         a[k] = /^\s*(blob|data):/i.test(v) ? '' : n === 'srcset' ? v.replace(/[^\s,]+/g, (u) => scrubUrl(u, p)) : scrubUrl(v, p)

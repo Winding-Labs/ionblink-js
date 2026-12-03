@@ -443,6 +443,14 @@ export interface SystemEvents {
   $rage_click: { n: number; x: number; y: number; target?: Target }
   $dead_click: { target?: Target }
   $field: { action: 'focus' | 'blur' | 'change'; field: { type: string; label?: string; name?: string; sensitive?: true } }
+  /** Text copied: where it was (the element holding the selection, or the field) and how many characters; never the
+   *  text. `cut`: cut from a field. */
+  $copy: { target?: Target; chars: number; cut?: true }
+  /** Something pasted into a field or editor: which one, never what. */
+  $paste: { field: { type: string; label?: string; name?: string } }
+  /** Enter or Escape, or a shortcut with Cmd or Ctrl (`meta+k`, `ctrl+enter`), and the field it was pressed in; never a
+   *  character typed without one, and nothing in a never-captured field. */
+  $key: { key: string; field?: { type: string; label?: string; name?: string } }
   $form_start: { form?: string; action?: string; fields: number; types: string[] }
   $form_submit: { form?: string; action?: string; fields: number; types: string[] }
   /** `n`: occurrences of the same error so far (repeats are sent sparingly). `fatal`: mobile, the app is crashing. */
@@ -469,7 +477,7 @@ export type SystemEventName = keyof SystemEvents
 export const SYSTEM_EVENTS = [
   '$set', '$consent', '$page', '$page_leave', '$click', '$rage_click', '$dead_click', '$field', '$form_start',
   '$form_submit', '$error', '$vitals', '$signals', '$replay', '$sdk_error', '$screen', '$app_open', '$app_background',
-  '$app_install', '$app_update', '$tap', '$rage_tap',
+  '$app_install', '$app_update', '$tap', '$rage_tap', '$copy', '$paste', '$key',
 ] as const satisfies readonly SystemEventName[]
 
 export type SystemEvent = { [K in SystemEventName]: { t: number; e: K; p: SystemEvents[K] } }[SystemEventName]

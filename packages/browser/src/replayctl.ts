@@ -60,7 +60,10 @@ export function createReplay(api: XApi): ReplayHost {
 
   const off = (r: ReplayOffReason): void => api.rset({ on: false, off: r })
 
+  let lvl = '' // the masking level the recording started at
   function maybe(): void {
+    // the fresh config raised (or lowered) the level a cached one started the recording at: start again at the new one
+    if (api.rget().on && lvl && lvl !== api.level()) stop()
     if (api.rget().on || loading) return
     const g = gate()
     if (g === 'wait') return
@@ -79,6 +82,7 @@ export function createReplay(api: XApi): ReplayHost {
             const s = api.rs()
             const rc: RemoteConfig['replay'] | undefined = s.cfg ? s.cfg.replay : undefined
             api.rset({ on: true })
+            lvl = api.level()
             let handle: ReplayHandle | string
             try {
               handle = start({
