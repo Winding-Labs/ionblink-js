@@ -103,12 +103,17 @@ max(10, 2 × `flush_s`) seconds. `replay: 'off'` stops replay for the rest of th
 - At most 200 events per batch.
 - When the page is hidden or left (`visibilitychange` to hidden, `pagehide`) the SDK sends what is left with
   `sendBeacon`, events batches before replay chunks. Those bodies are **not** gzipped (no `z`): there is no time to
-  compress. Ingest must accept both.
+  compress. Ingest must accept both. Offline (`navigator.onLine === false`) it beacons nothing: the batches wait in
+  the offline queue.
+- A beacon the browser took is not known to have arrived (Android Chrome takes them offline or about to freeze and
+  drops them). The web SDK keeps the batch, in memory and in the offline queue, until a 2xx comes within 30 s of the
+  beacon; a 2xx later than that, on this page or the site's next page load, sends it again by fetch with the same
+  `batch` id.
 
 ## Idempotency and ordering
 
 - `batch` is a UUIDv7 and the idempotency key. A retried batch keeps it; a beacon of a batch that a fetch already
-  delivered repeats it. **Ingest must drop a batch id it has already accepted** (the queue consumer can dedupe per
+  delivered repeats it, and so does a beaconed batch sent again because nothing confirmed it. **Ingest must drop a batch id it has already accepted** (the queue consumer can dedupe per
   `(site, batch)` for a day).
 - `seq` counts per (session, window, lane) from 0, +1 per batch. A gap means a batch is in flight or lost. After a
   split the second half gets a new `batch` and the next free `seq`, so `seq` is unique but not always in time order:

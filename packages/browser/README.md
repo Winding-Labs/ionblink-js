@@ -233,7 +233,9 @@ CI fails when a file outgrows its budget (`scripts/size.ts`). How it stays out o
   Requests use `fetch` with `keepalive`; when the page is hidden or left, what is left goes by `sendBeacon`, and so
   does anything captured while it stays hidden, without waiting for the 5 s cadence. No synchronous XHR, ever.
 - Failed requests back off exponentially (2 s to 5 min, with jitter, honouring `Retry-After`). Offline, nothing is
-  tried until the browser is back online; batches wait in IndexedDB for the next page if they must.
+  tried (or beaconed) until the browser is back online; batches wait in IndexedDB for the next page if they must. A
+  beaconed batch waits there too until a request soon after it gets through; if none does, it is sent again (the
+  server keeps one copy per batch id).
 - Every SDK task is timed and reported in `perf` (total main-thread ms, longest task, tasks over 4 and 50 ms), so the
   SDK's own cost is visible per page. Failures are reported once per page as `$sdk_error` and never reach your code.
 
