@@ -78,7 +78,13 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
       if (d.attributes) for (const m of d.attributes) fix(m.attributes, el(m.id), true)
     }
   }
-  const limit = createLimit((attributes) => emit({ type: 3, timestamp: Date.now(), data: { source: 0, adds: [], removes: [], texts: [], attributes } } as RrwebEvent, true))
+  const limit = createLimit((attributes) => {
+    try {
+      emit({ type: 3, timestamp: Date.now(), data: { source: 0, adds: [], removes: [], texts: [], attributes } } as RrwebEvent, true)
+    } catch (e) {
+      api.report('replay.limit', e)
+    }
+  })
   let buf: RrwebEvent[] = []
   let bytes = 0
   let timer: ReturnType<typeof setTimeout> | 0 = 0
@@ -108,7 +114,7 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
     const d = ev.data as { adds?: unknown[]; texts?: unknown[]; attributes?: unknown[] } | null
     if (!ready) {
       maskEvent(ev)
-      if (!limit(ev)) return
+      if (!limit.pass(ev)) return
     }
     buf.push(ev)
     const est =
@@ -201,8 +207,12 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
       (e: unknown) => api.report('inspect.load', e), // blocked or offline: the recording goes on without them
     )
   return {
-    flush,
+    flush() {
+      limit.drain() // a flush from outside is a pagehide or a hide: what's held goes with it
+      flush()
+    },
     stop() {
+      limit.drain()
       if (ins) ins.stop() // finished requests waiting for their timings go out with this last chunk
       ins = null
       live = false
@@ -214,11 +224,13 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
 
 type Attrs = { id: number; attributes: Record<string, unknown> }
 
-/** The attribute-change limit (BURST, RATE, HOLD_MS): returns a filter that thins an event in place and says whether
- *  anything is left of it. Only a change that is attributes alone is thinned (adds, removes and text keep the replay's
- *  tree whole). What's held back is merged per element and handed to `release` within HOLD_MS; a full snapshot drops
- *  it (the snapshot has the latest of everything). */
-export function createLimit(release: (a: Attrs[]) => void): (ev: RrwebEvent) => boolean {
+/** The attribute-change limit (BURST, RATE, HOLD_MS). `pass` thins an event in place and says whether anything is
+ *  left of it: only a change that is attributes alone is thinned (adds, removes and text keep the replay's tree whole).
+ *  Once an element has something held, its later changes wait too, so they never go out of order; what's held is
+ *  merged per element and handed to `release` within HOLD_MS, or first when a change that isn't thinned touches the
+ *  element. `drain` hands over everything now (a flush at pagehide, the end); a full snapshot drops it (the snapshot
+ *  has the latest of everything). */
+export function createLimit(release: (a: Attrs[]) => void): { pass: (ev: RrwebEvent) => boolean; drain: () => void } {
   let tokens = new Map<number, number[]>()
   let held = new Map<number, Record<string, unknown>>()
   let timer: ReturnType<typeof setTimeout> | 0 = 0
@@ -232,30 +244,46 @@ export function createLimit(release: (a: Attrs[]) => void): (ev: RrwebEvent) => 
     b[1] = t
     return b[0] >= 1 && b[0]-- > 0
   }
+  const one = (id: number): void => {
+    const attributes = held.get(id)
+    if (attributes) held.delete(id), release([{ id, attributes }])
+  }
+  const drain = (): void => {
+    if (timer) clearTimeout(timer)
+    timer = 0
+    const out: Attrs[] = []
+    held.forEach((attributes, id) => out.push({ id, attributes }))
+    held = new Map()
+    if (out.length) release(out)
+  }
   const hold = (m: Attrs): false => {
+    const v0 = m.attributes.style
+    const h0 = held.get(m.id)
+    // a whole style string, then a diff of it: the diff only means something on top of the string, which goes first
+    if (h0 && typeof h0.style == 'string' && v0 && typeof v0 == 'object') one(m.id)
     const h = held.get(m.id) || {}
     for (const k in m.attributes) {
       const v = m.attributes[k]
       const o = h[k]
-      // a style change is a diff of properties: the later one wins property by property
+      // a style diff on a held diff: the later one wins property by property
       h[k] = v && o && typeof v == 'object' && typeof o == 'object' ? Object.assign({}, o, v) : v
     }
     held.set(m.id, h)
-    if (!timer)
-      timer = setTimeout(() => {
-        timer = 0
-        const out: Attrs[] = []
-        held.forEach((attributes, id) => out.push({ id, attributes }))
-        held = new Map()
-        if (out.length) release(out)
-      }, HOLD_MS)
+    if (!timer) timer = setTimeout(drain, HOLD_MS)
     return false
   }
-  return (ev) => {
-    if (ev.type === 2) held = new Map()
-    const d = ev.data as { source?: number; adds?: unknown[]; removes?: unknown[]; texts?: unknown[]; attributes?: Attrs[] } | null
-    if (ev.type !== 3 || !d || d.source !== 0 || !d.attributes || (d.adds && d.adds.length) || (d.removes && d.removes.length) || (d.texts && d.texts.length)) return true
-    d.attributes = d.attributes.filter((m) => room(m.id, ev.timestamp) || hold(m))
-    return d.attributes.length > 0
+  return {
+    drain,
+    pass(ev) {
+      if (ev.type === 2) held = new Map()
+      const d = ev.data as { source?: number; adds?: unknown[]; removes?: unknown[]; texts?: unknown[]; attributes?: Attrs[] } | null
+      if (ev.type !== 3 || !d || d.source !== 0 || !d.attributes) return true
+      if ((d.adds && d.adds.length) || (d.removes && d.removes.length) || (d.texts && d.texts.length)) {
+        for (const m of d.attributes) one(m.id) // older than this change: before it
+        return true
+      }
+      d.attributes = d.attributes.filter((m) => (!held.has(m.id) && room(m.id, ev.timestamp)) || hold(m))
+      return d.attributes.length > 0
+    },
   }
 }

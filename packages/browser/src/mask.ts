@@ -34,11 +34,11 @@ export const MASKED = '[data-ib-mask],.ib-mask,[data-ph-mask],.ph-mask,.ph-sensi
 export const NO_CAPTURE = '[data-ib-no-capture],.ib-no-capture,[data-ib-block],.ib-block,.ph-no-capture'
 
 /** Always blocked in replay: marked elements (ours and PostHog's), file inputs, and upload previews (`blob:` and
- *  `data:` images; an SVG <image> only when `blob:`: a `data:` one is the page's own art, a QR code or an icon). */
+ *  `data:` images). */
 export const BLOCKED =
   '[data-ib-block],.ib-block,.ph-no-capture,[data-testid=ph-no-capture],input[type=file],' +
   'img[src^="blob:"],img[src^="data:"],img[srcset*="blob:"],img[srcset*="data:"],source[srcset*="blob:"],source[srcset*="data:"],' +
-  'video[src^="blob:"],image[href^="blob:"]'
+  'video[src^="blob:"],image[href^="data:"],image[href^="blob:"]'
 
 /** Also blocked at level `text`: every image and video. */
 const BLOCKED_TEXT = ',img,picture,video,image'
@@ -253,7 +253,7 @@ export function maskAttrsFn(level: MaskLevel, extraMask: string, pub?: (u: URL) 
         const scheme = /^\s*([a-z][\w+.-]*):/i.exec(v)
         const sc = scheme ? scheme[1]!.toLowerCase() : ''
         // a fragment on its own (an SVG <use href="#icon">, an in-page anchor) points into the page: kept as is
-        a[k] = /^#[\w-]{1,100}$/.test(v) ? v : sc === 'javascript' ? '#' : sc && sc !== 'http' && sc !== 'https' ? sc + ':*' : maskUrl(v).url || '#'
+        a[k] = /^#[\w-]{1,100}$/.test(v) && scrub(v) === v ? v : sc === 'javascript' ? '#' : sc && sc !== 'http' && sc !== 'https' ? sc + ':*' : maskUrl(v).url || '#'
       } else if (SRC_ATTR.test(n)) {
         const p = pubOf(el, n)
         a[k] = /^\s*(blob|data):/i.test(v) ? '' : n === 'srcset' ? v.replace(/[^\s,]+/g, (u) => scrubUrl(u, p)) : scrubUrl(v, p)

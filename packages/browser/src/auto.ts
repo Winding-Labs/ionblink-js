@@ -228,7 +228,12 @@ export function createAuto(ctx: AutoCtx): Auto {
       // a field's selection is in the field; the document's is the page's text (only its length is read)
       const chars = inField ? Math.abs((f.selectionEnd || 0) - (f.selectionStart || 0)) : sel ? sel.toString().length : 0
       copies++
-      const p: { target: Target; chars: number; cut?: true } = { target: targetOf(el, ctx.level()), chars }
+      // where, never what: the element holding the selection is often the very text copied (a code, an address), so
+      // its text and label stay home
+      const target: Target = { tag: el.tagName.toLowerCase(), sel: selector(el) }
+      const name = el.getAttribute('data-ib-name')
+      if (name) target.name = name.slice(0, 64)
+      const p: { target: Target; chars: number; cut?: true } = { target, chars }
       if (e.type === 'cut') p.cut = true
       ctx.capture('$copy', p, t)
     },
@@ -240,7 +245,8 @@ export function createAuto(ctx: AutoCtx): Auto {
       ctx.capture('$paste', { field: fd }, t)
     },
     key(e, t) {
-      if (!ctx.on('clicks') || e.repeat || keys >= KEYS_MAX || !e.key) return
+      // isComposing / 229: the Enter that confirms an IME's text, not the visitor's
+      if (!ctx.on('clicks') || e.repeat || e.isComposing || e.keyCode === 229 || keys >= KEYS_MAX || !e.key) return
       const k = e.key
       // AltGr types characters with Ctrl and Alt held (Windows): never a shortcut
       const alt = e.altKey || (typeof e.getModifierState === 'function' && e.getModifierState('AltGraph'))

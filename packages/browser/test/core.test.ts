@@ -367,6 +367,7 @@ describe('full mode', () => {
     expect(copy.length).toBe(1)
     expect(copy[0]!.chars).toBe('npm i ionblink-js'.length)
     expect(copy[0]!.target.sel).toContain('code#cmd')
+    expect(JSON.stringify(copy[0])).not.toContain('npm i') // the element's text is the copied text: never sent
     const paste = ev.filter((e) => e.e === '$paste').map((e) => e.p)
     expect(paste).toEqual([{ field: { type: 'text', label: 'Search docs', name: 'search' } }])
     expect(JSON.stringify(ev.filter((e) => e.e === '$key' || e.e === '$paste'))).not.toMatch(/secRET|"@"/i)
