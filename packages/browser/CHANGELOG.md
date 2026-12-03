@@ -38,7 +38,7 @@ From replays that lost batches in production (2026-12-02):
 - Replay waits for a tab's first time shown: a page prerendered or opened in the background and hidden since load
   recorded the app's empty shell and nothing after it (IonRift). It starts on the first `visibilitychange` to visible
   or `prerenderingchange`. Events are captured as before.
-- Core 11,060 -> 11,201 bytes brotli (budget 10.95 KB), extras chunk 9,027 -> 9,354 (budget 9.15 KB) for the above, measured
+- Core 11,060 -> ~11,209 bytes brotli (budget 10.97 KB), extras chunk 9,027 -> 9,356 (budget 9.15 KB) for the above, measured
   on the merged 0.1.12.
 - `replay.inlineImages` (off by default): same-origin path patterns, like `publicImages`, of images only the visitor's
   login can load. The player loads images without the visitor's cookies, so an icon behind the site's API auth was
