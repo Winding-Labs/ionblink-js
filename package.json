@@ -15,5 +15,5 @@
     "size": "bun run --cwd packages/browser size && bun run --cwd packages/react size",
     "check": "bun run typecheck && bun run test && bun run build && bun run size"
   },
-  "packageManager": "bun@1.3.14"
+  "packageManager": "bun@1.4.5"
 }
