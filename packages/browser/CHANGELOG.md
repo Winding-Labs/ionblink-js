@@ -1,5 +1,26 @@
 # Changelog: ionblink-js
 
+## 0.1.11 - 2026-12-03
+
+From watching IonBlink's replays of every Winding site next to PostHog's (2026-12-02/03):
+
+- Autocapture names three more things a visitor does, never what they typed, copied or pasted: `$copy` (the element
+  copied from and how many characters; `cut` when cut), `$paste` (the field pasted into) and `$key` (Enter or Escape,
+  and Cmd/Ctrl shortcuts other than copy, cut and paste: `meta+k`, `ctrl+enter`; the field when in one). Password and
+  card fields and anything marked no-capture send none of them. See PROTOCOL.md.
+- Replay: an element a JS animation rewrites every frame keeps 100 attribute changes, then 10 a second; what's held
+  back goes out merged within a second, so the replay still ends on its last state. React Native Web apps change a
+  style on every frame (115 a second an element): IonMaker spent the 20 MB page budget in 136 s and recorded nothing
+  after it. Adds, removes and text changes are never thinned. PostHog's recorder limits the same way.
+- Replay starts a fresh recording when a page comes back from the back/forward cache. The player kept showing the page
+  visited in between (6 of ~50 recordings).
+- Replay starts again when the fresh remote config changes the masking level a cached one started it at, so a site
+  that changes masking sees it on the visitor's current page, not their next one.
+- Replay keeps a fragment-only link (`<use href="#icon">`, an in-page anchor) as it is: SVG icons drawn from a sprite
+  were blank. An SVG `<image>` holding a `data:` URI (a QR code, an icon) is recorded; `blob:` ones (upload previews)
+  are still blocked.
+- Extras chunk 8,233 -> ~8,700 bytes brotli (budget 8.52 KB), replay chunk 24,086 -> ~24,450 (budget 23.9 KB).
+
 ## 0.1.10 - 2026-12-02
 
 - Replay: an inline `<style>` whose rules Chrome and Safari can't write back is recorded from its own text. When a

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { start as startReplay } from '../src/replay'
+import { createLimit, start as startReplay } from '../src/replay'
 import { LIMITS, type RrwebEvent } from '../src/protocol'
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -44,4 +44,28 @@ describe('replay chunks', () => {
     const { after } = await clickThenCount(60000)
     expect(after).toBe(1)
   }, 10000)
+})
+
+describe('replay budget', () => {
+  // a JS animation rewriting one element's style every frame (React Native Web) used the 20 MB page budget in minutes
+  test('one element animating: 100 changes, then 10 a second, and the last state still goes out', async () => {
+    const released: { id: number; attributes: Record<string, unknown> }[][] = []
+    const limit = createLimit((a) => void released.push(a))
+    const t0 = Date.now()
+    let kept = 0
+    // 60 frames a second for 10 s on element 7; element 8 changes once a second
+    for (let i = 1; i <= 600; i++) {
+      const ev = { type: 3, timestamp: t0 + (i * 1000) / 60, data: { source: 0, adds: [], removes: [], texts: [], attributes: [{ id: 7, attributes: { style: { opacity: String(i / 600) } } }, ...(i % 60 ? [] : [{ id: 8, attributes: { class: 'n' + i } }])] } } as unknown as RrwebEvent
+      if (limit(ev)) kept += (ev.data as { attributes: { id: number }[] }).attributes.filter((a) => a.id === 7).length
+    }
+    expect(kept).toBeGreaterThan(150) // 100 at once, then about 10 a second
+    expect(kept).toBeLessThan(220) // 600 without the limit
+    await wait(1100)
+    expect(released.length).toBe(1)
+    expect(released[0]).toEqual([{ id: 7, attributes: { style: { opacity: '1' } } }]) // the last state; element 8 never waited
+    // adds, removes and text are never thinned
+    const add = { type: 3, timestamp: t0 + 10_001, data: { source: 0, adds: [{ parentId: 1, nextId: null, node: { type: 2, id: 9 } }], removes: [], texts: [], attributes: [{ id: 7, attributes: { style: { opacity: '0' } } }] } } as unknown as RrwebEvent
+    expect(limit(add)).toBe(true)
+    expect((add.data as { attributes: unknown[] }).attributes.length).toBe(1)
+  })
 })

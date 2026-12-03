@@ -1,5 +1,6 @@
 // Autocapture: clicks with their target, rage clicks, dead clicks, form starts and submits, field
-// focus and blur, JS errors, unhandled rejections and CSP violations. Never input values, never keystrokes.
+// focus and blur, copy and paste, Enter, Escape and Cmd/Ctrl shortcuts, JS errors, unhandled rejections and CSP
+// violations. Never input values, never what was copied or pasted, never a character typed.
 
 import type { MaskLevel, Props, Target } from './protocol'
 import { actionable, boxOf, closest } from './dom'
@@ -9,6 +10,8 @@ import { maskUrl, scrub } from './scrub'
 import { now, report } from './util'
 
 const DEAD_CANDIDATE = 'a[href],button,[role=button],[role=link],input[type=submit],input[type=button],summary'
+/** Per page load, each of copies, pastes and keys: past this, no more of that event. */
+const KEYS_MAX = 100
 const NOT_DEAD = 'a[target=_blank],a[download],a[href^="mailto:"],a[href^="tel:"],a[href^="#"],[disabled],[aria-disabled=true],input,select,textarea,label'
 
 export function errInfo(e: unknown): { type: string; message: string; stack?: string } {
@@ -42,6 +45,9 @@ export interface Auto {
   field(el: EventTarget | null, action: 'focus' | 'blur' | 'change', t: number): void
   input(e: Event, t: number): void
   submit(e: Event, t: number): void
+  copy(e: ClipboardEvent, t: number): void
+  paste(e: ClipboardEvent, t: number): void
+  key(e: KeyboardEvent, t: number): void
   error(e: ErrorEvent): void
   rejection(e: PromiseRejectionEvent): void
   csp(e: SecurityPolicyViolationEvent): void
@@ -106,6 +112,9 @@ export function createAuto(ctx: AutoCtx): Auto {
   const seen: Record<string, number> = {}
   let errors = 0
   let scriptErrors = 0
+  let copies = 0
+  let pastes = 0
+  let keys = 0
 
   function watchMutations(): void {
     if (mo || typeof MutationObserver === 'undefined') return
@@ -136,19 +145,29 @@ export function createAuto(ctx: AutoCtx): Auto {
     ctx.capture('$error', p, now())
   }
 
-  /** A field's focus, blur, or a choice made (select, checkbox, radio): its type, label and name, never a value. */
-  function field(target: EventTarget | null, action: 'focus' | 'blur' | 'change', t: number): void {
-    const el = target as Element | null
-    if (!ctx.on('forms') || !el || !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) || closest(el, NO_CAPTURE)) return
-    const type = el.tagName === 'INPUT' ? (el.getAttribute('type') || 'text').toLowerCase() : el.tagName.toLowerCase()
-    if (type === 'hidden' || type === 'submit' || type === 'button') return
+  /** A field's type, label and name, never a value; a rich editor (contenteditable) is `editor`. Null for anything
+   *  else, a hidden or button input, or one inside a no-capture region. */
+  function fieldOf(el: Element | null): { type: string; label?: string; name?: string; sensitive?: true } | null {
+    if (!el || closest(el, NO_CAPTURE)) return null
+    const editor = !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)
+    if (editor && !(el as HTMLElement).isContentEditable) return null
+    const type = editor ? 'editor' : el.tagName === 'INPUT' ? (el.getAttribute('type') || 'text').toLowerCase() : el.tagName.toLowerCase()
+    if (type === 'hidden' || type === 'submit' || type === 'button') return null
     const fd: { type: string; label?: string; name?: string; sensitive?: true } = { type }
     const label = fieldLabel(el, ctx.level())
     const name = el.getAttribute('name')
     if (label) fd.label = label
     if (name) fd.name = scrub(name.slice(0, 40))
     if (isSensitive(el)) fd.sensitive = true
-    ctx.capture('$field', { action, field: fd }, t)
+    return fd
+  }
+
+  /** A field's focus, blur, or a choice made (select, checkbox, radio): its type, label and name, never a value. */
+  function field(target: EventTarget | null, action: 'focus' | 'blur' | 'change', t: number): void {
+    const el = target as Element | null
+    if (!ctx.on('forms') || !el || !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) return
+    const fd = fieldOf(el)
+    if (fd) ctx.capture('$field', { action, field: fd }, t)
   }
 
   return {
@@ -195,6 +214,48 @@ export function createAuto(ctx: AutoCtx): Auto {
       if (!ctx.on('forms') || !f || started.has(f) || closest(f, NO_CAPTURE)) return
       started.add(f)
       ctx.capture('$form_start', formInfo(f), t)
+    },
+    copy(e, t) {
+      if (!ctx.on('clicks') || copies >= KEYS_MAX) return
+      const tg = e.target as Element | null
+      const inField = !!tg && /^(INPUT|TEXTAREA)$/.test(tg.tagName)
+      if (inField && isSensitive(tg)) return
+      const sel = typeof getSelection === 'function' ? getSelection() : null
+      const at = sel && sel.anchorNode ? (sel.anchorNode.nodeType === 1 ? (sel.anchorNode as Element) : sel.anchorNode.parentElement) : null
+      const el = inField ? tg : at || tg
+      if (!el || closest(el, NO_CAPTURE)) return
+      const f = el as HTMLInputElement
+      // a field's selection is in the field; the document's is the page's text (only its length is read)
+      const chars = inField ? Math.abs((f.selectionEnd || 0) - (f.selectionStart || 0)) : sel ? sel.toString().length : 0
+      copies++
+      const p: { target: Target; chars: number; cut?: true } = { target: targetOf(el, ctx.level()), chars }
+      if (e.type === 'cut') p.cut = true
+      ctx.capture('$copy', p, t)
+    },
+    paste(e, t) {
+      if (!ctx.on('forms') || pastes >= KEYS_MAX) return
+      const fd = fieldOf(e.target as Element | null)
+      if (!fd || fd.sensitive) return
+      pastes++
+      ctx.capture('$paste', { field: fd }, t)
+    },
+    key(e, t) {
+      if (!ctx.on('clicks') || e.repeat || keys >= KEYS_MAX || !e.key) return
+      const k = e.key
+      // AltGr types characters with Ctrl and Alt held (Windows): never a shortcut
+      const alt = e.altKey || (typeof e.getModifierState === 'function' && e.getModifierState('AltGraph'))
+      const cmd = (e.metaKey || e.ctrlKey) && !alt
+      const named = k === 'Enter' || k === 'Escape'
+      // a shortcut: Cmd or Ctrl with a printable key, but not copy, paste or cut (their own events)
+      if (!named && !(cmd && /^[\x21-\x7e]$/.test(k) && !/^[cvx]$/i.test(k))) return
+      const el = e.target as Element | null
+      if (el && (isSensitive(el) || closest(el, NO_CAPTURE))) return
+      keys++
+      const mods = (e.metaKey ? 'meta+' : '') + (e.ctrlKey ? 'ctrl+' : '') + (e.shiftKey && (cmd || named) ? 'shift+' : '')
+      const p: { key: string; field?: { type: string; label?: string; name?: string } } = { key: mods + k.toLowerCase() }
+      const fd = fieldOf(el)
+      if (fd) p.field = fd
+      ctx.capture('$key', p, t)
     },
     submit(e, t) {
       const f = e.target as HTMLFormElement | null

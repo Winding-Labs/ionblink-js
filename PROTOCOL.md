@@ -190,6 +190,9 @@ property values are JSON, strings cut to 1,024 characters, at most 50 properties
 | `$dead_click` | `target?` (a link or button click with no DOM change, scroll, selection or navigation for 2.5 s) |
 | `$field` | `action` (`focus`, `blur`, `change`: a select, checkbox or radio choice made), `field: { type, label?, name?, sensitive? }`; never a value |
 | `$form_start`, `$form_submit` | `form?`, `action?`, `fields`, `types`; never values |
+| `$copy` | `target?` (where the copied text was: the element holding the selection, or the field), `chars`, `cut?`; never the text; not from a never-captured field |
+| `$paste` | `field: { type, label?, name? }` (a field or a rich editor, `editor`); never what was pasted; not into a never-captured field |
+| `$key` | `key` (`enter`, `escape`, or a Cmd/Ctrl shortcut: `meta+k`, `ctrl+shift+p`, `meta+enter`), `field?`; never a character typed without Cmd or Ctrl (AltGr isn't a shortcut), nothing in a never-captured field, never Cmd/Ctrl+C, V or X (their own events); at most 100 of each a page |
 | `$error` | `kind` (`js`, `promise`, `csp`: an enforced policy's block, never a report-only one), `type`, `message` (scrubbed), `source?`, `stack?`, `n?` (repeats so far), `fatal?` (mobile) |
 | `$vitals` | `lcp?`, `lcp_el?` (the largest paint's element, a short selector), `inp?`, `cls?`, `fcp?`, `ttfb?` |
 | `$signals` | `Sig`: per-page agent-signal aggregates (below) |

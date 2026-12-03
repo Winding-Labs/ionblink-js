@@ -334,6 +334,44 @@ describe('full mode', () => {
     expect(JSON.stringify(posts)).not.toContain('SECRET')
   })
 
+  test('copy, paste and keys: where and which, never what was typed, copied or pasted', async () => {
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    document.body.innerHTML = '<pre><code id="cmd">npm i ionblink-js</code></pre><input id="q" name="search" aria-label="Search docs"><input id="pw" type="password"><div class="ph-no-capture"><input id="hid"></div>'
+    const ib = make({}, 'full')
+    await tick(20)
+    const q = document.getElementById('q')!
+    const pw = document.getElementById('pw')!
+    const key = (el: Element, k: string, o: KeyboardEventInit = {}) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, ...o }))
+    // typed characters: never an event; AltGr (Ctrl+Alt) characters neither
+    for (const k of ['s', 'e', 'c', 'R', 'E', 'T']) key(q, k)
+    key(q, '@', { ctrlKey: true, altKey: true })
+    key(q, 'Enter')
+    key(document.body, 'k', { metaKey: true })
+    key(document.body, 'c', { metaKey: true }) // copy: its own event
+    key(pw, 'Enter') // a never-captured field: nothing
+    key(document.getElementById('hid')!, 'Escape') // inside a no-capture region: nothing
+    key(document.body, 'Escape')
+    // copying page text: where, and how long, never the text
+    const code = document.getElementById('cmd')!
+    getSelection()!.selectAllChildren(code)
+    document.dispatchEvent(new Event('copy', { bubbles: true }))
+    getSelection()!.removeAllRanges()
+    q.dispatchEvent(new Event('paste', { bubbles: true }))
+    pw.dispatchEvent(new Event('paste', { bubbles: true }))
+    await ib.flush()
+    const ev = posts.flatMap((p) => (p.body as WebBatch).events)
+    const keys = ev.filter((e) => e.e === '$key').map((e) => e.p as { key: string; field?: { type: string; label?: string; name?: string } })
+    expect(keys.map((k) => k.key)).toEqual(['enter', 'meta+k', 'escape'])
+    expect(keys[0]!.field).toEqual({ type: 'text', label: 'Search docs', name: 'search' })
+    const copy = ev.filter((e) => e.e === '$copy').map((e) => e.p as { target: { tag: string; sel: string }; chars: number })
+    expect(copy.length).toBe(1)
+    expect(copy[0]!.chars).toBe('npm i ionblink-js'.length)
+    expect(copy[0]!.target.sel).toContain('code#cmd')
+    const paste = ev.filter((e) => e.e === '$paste').map((e) => e.p)
+    expect(paste).toEqual([{ field: { type: 'text', label: 'Search docs', name: 'search' } }])
+    expect(JSON.stringify(ev.filter((e) => e.e === '$key' || e.e === '$paste'))).not.toMatch(/secRET|"@"/i)
+  })
+
   test('identify keeps the masking level and tags batches with the person', async () => {
     config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
     const ib = make({}, 'full')

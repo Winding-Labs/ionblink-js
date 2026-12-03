@@ -25,6 +25,13 @@ const ACTS = [2, 5]
 const SOON = 2000
 /** ≈ 50 ms for the full snapshot on a mid-range device. */
 const MAX_ELEMENTS = 15000
+/** Attribute changes per element: BURST at once, then RATE a second (PostHog's limits). A JS animation rewrites a style
+ *  every frame (React Native Web: 115 a second an element): IonMaker spent the 20 MB page budget in 136 s and recorded
+ *  nothing after it (2026-12-03). What's held back goes out as one change an element within HOLD_MS, so the replay
+ *  still ends on the element's last state. */
+const BURST = 100
+const RATE = 10
+const HOLD_MS = 1000
 
 /** rrweb's serialized node (rrweb-snapshot): type 2 is an element. */
 interface SNode {
@@ -71,6 +78,7 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
       if (d.attributes) for (const m of d.attributes) fix(m.attributes, el(m.id), true)
     }
   }
+  const limit = createLimit((attributes) => emit({ type: 3, timestamp: Date.now(), data: { source: 0, adds: [], removes: [], texts: [], attributes } } as RrwebEvent, true))
   let buf: RrwebEvent[] = []
   let bytes = 0
   let timer: ReturnType<typeof setTimeout> | 0 = 0
@@ -87,7 +95,8 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
     api.send(b)
   }
 
-  function emit(ev: RrwebEvent): void {
+  /** `ready`: masked and rate-limited already (the held changes). */
+  function emit(ev: RrwebEvent, ready?: boolean): void {
     if (!live) return
     if (total > PAGE_MAX) {
       live = false
@@ -96,9 +105,12 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
       return
     }
     if (ev.type === 4 && buf.length) flush() // a new recording (meta + full snapshot) starts its own chunk
-    maskEvent(ev)
-    buf.push(ev)
     const d = ev.data as { adds?: unknown[]; texts?: unknown[]; attributes?: unknown[] } | null
+    if (!ready) {
+      maskEvent(ev)
+      if (!limit(ev)) return
+    }
+    buf.push(ev)
     const est =
       ev.type === 2
         ? CHUNK
@@ -197,5 +209,53 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
       if (stop) stop()
       flush()
     },
+  }
+}
+
+type Attrs = { id: number; attributes: Record<string, unknown> }
+
+/** The attribute-change limit (BURST, RATE, HOLD_MS): returns a filter that thins an event in place and says whether
+ *  anything is left of it. Only a change that is attributes alone is thinned (adds, removes and text keep the replay's
+ *  tree whole). What's held back is merged per element and handed to `release` within HOLD_MS; a full snapshot drops
+ *  it (the snapshot has the latest of everything). */
+export function createLimit(release: (a: Attrs[]) => void): (ev: RrwebEvent) => boolean {
+  let tokens = new Map<number, number[]>()
+  let held = new Map<number, Record<string, unknown>>()
+  let timer: ReturnType<typeof setTimeout> | 0 = 0
+  const room = (id: number, t: number): boolean => {
+    let b = tokens.get(id)
+    if (!b) {
+      if (tokens.size > 20000) tokens = new Map()
+      tokens.set(id, (b = [BURST, t]))
+    }
+    b[0] = Math.min(BURST, b[0]! + ((t - b[1]!) * RATE) / 1000)
+    b[1] = t
+    return b[0] >= 1 && b[0]-- > 0
+  }
+  const hold = (m: Attrs): false => {
+    const h = held.get(m.id) || {}
+    for (const k in m.attributes) {
+      const v = m.attributes[k]
+      const o = h[k]
+      // a style change is a diff of properties: the later one wins property by property
+      h[k] = v && o && typeof v == 'object' && typeof o == 'object' ? Object.assign({}, o, v) : v
+    }
+    held.set(m.id, h)
+    if (!timer)
+      timer = setTimeout(() => {
+        timer = 0
+        const out: Attrs[] = []
+        held.forEach((attributes, id) => out.push({ id, attributes }))
+        held = new Map()
+        if (out.length) release(out)
+      }, HOLD_MS)
+    return false
+  }
+  return (ev) => {
+    if (ev.type === 2) held = new Map()
+    const d = ev.data as { source?: number; adds?: unknown[]; removes?: unknown[]; texts?: unknown[]; attributes?: Attrs[] } | null
+    if (ev.type !== 3 || !d || d.source !== 0 || !d.attributes || (d.adds && d.adds.length) || (d.removes && d.removes.length) || (d.texts && d.texts.length)) return true
+    d.attributes = d.attributes.filter((m) => room(m.id, ev.timestamp) || hold(m))
+    return d.attributes.length > 0
   }
 }
