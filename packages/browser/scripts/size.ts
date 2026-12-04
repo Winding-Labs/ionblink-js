@@ -76,6 +76,9 @@
 // 0.1.15 (2026-12-03): core 10.93 -> 11.03 KB and npm initial 11.42 -> 11.52 KB (~+80 bytes): a failed or hung config request is
 // asked again twice, a missing recording says the visitor's choice or Global Privacy Control apart from the page's own
 // mode, and a big replay chunk on the wire no longer holds its lane (recordings that IonBlink's production data showed lost).
+// 0.1.16 (2026-12-04): extras 8.86 -> 8.92 KB (~+70 bytes): a dead-click check pending when the page hides or leaves is
+// dropped (Back restored the page and the timer fired on it), and a label's own click on its control is one tap, not two
+// clicks toward a rage click.
 import { build } from 'esbuild'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -133,7 +136,7 @@ const core = (): string =>
     .replace(/(sha\d+-)([A-Za-z0-9+/]+=*)/g, (_, a: string, h: string) => a + 'A'.repeat(h.length))
 const rows: [string, number, number, number][] = [
   ['core (dist/v1.js, hashes zeroed)', br(core()), gz(core()), 11.03 * 1024],
-  [`extras chunk (dist/${xf})`, br(file(xf)), gz(file(xf)), 8.86 * 1024],
+  [`extras chunk (dist/${xf})`, br(file(xf)), gz(file(xf)), 8.92 * 1024],
   [`replay chunk (dist/${rf})`, br(file(rf)), gz(file(rf)), 24.95 * 1024],
   [`inspector chunk (dist/${inf})`, br(file(inf)), gz(file(inf)), 4 * 1024],
   ['snippet (dist/snippet.min.js)', br(file('snippet.min.js')), gz(file('snippet.min.js')), 0.3 * 1024],

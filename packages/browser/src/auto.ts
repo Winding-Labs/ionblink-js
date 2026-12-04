@@ -51,6 +51,9 @@ export interface Auto {
   error(e: ErrorEvent): void
   rejection(e: PromiseRejectionEvent): void
   csp(e: SecurityPolicyViolationEvent): void
+  /** The page hid, or left (it hides as it goes): a dead-click check still pending for a click before it is dropped
+   *  (its timer would fire on the page Back restores from the back/forward cache). */
+  hide(t: number): void
 }
 
 export function targetOf(el: Element, level: MaskLevel, rect?: DOMRect | null): Target {
@@ -107,6 +110,10 @@ export function createAuto(ctx: AutoCtx): Auto {
   let lastMut = 0
   let lastScroll = 0
   let lastSel = 0
+  let lastHide = -1
+  // a tap on a label: the control the browser clicks right after it (one tap, two click events)
+  let echoOf: Element | null = null
+  let echoT = 0
   let mo: MutationObserver | null = null
   const started = new WeakSet<HTMLFormElement>()
   const seen: Record<string, number> = {}
@@ -175,6 +182,12 @@ export function createAuto(ctx: AutoCtx): Auto {
       const el = actionable(e.target)
       if (!el) return null
       const rect = late ? box || null : boxOf(el)
+      // a label's click on its control (a label-wrapped radio or checkbox): the same tap, already sent, so it is no
+      // second click and never a step toward a rage click (two taps on a chip read as a rage click)
+      if (e.target === echoOf && t - echoT < 100) return (echoOf = null), rect
+      const lb = closest(e.target as Element, 'label') as HTMLLabelElement | null
+      echoOf = lb && lb.control !== e.target ? lb.control : null
+      echoT = t
       if (!ctx.on('clicks') || closest(el, NO_CAPTURE)) return rect
       const level = ctx.level()
       const target = targetOf(el, level, rect)
@@ -189,7 +202,8 @@ export function createAuto(ctx: AutoCtx): Auto {
         watchMutations()
         setTimeout(() => {
           try {
-            if (lastMut < t && lastScroll < t && lastSel < t && ctx.lastNav() < t && document.visibilityState === 'visible')
+            // (a page that hid or left since, then came back from the back/forward cache, was never seen doing nothing)
+            if (lastMut < t && lastScroll < t && lastSel < t && lastHide < t && ctx.lastNav() < t && document.visibilityState === 'visible')
               ctx.capture('$dead_click', { target }, t)
           } catch (x) {
             report('dead_click', x)
@@ -200,6 +214,9 @@ export function createAuto(ctx: AutoCtx): Auto {
     },
     scroll(t) {
       lastScroll = t
+    },
+    hide(t) {
+      lastHide = t
     },
     selection(t) {
       lastSel = t

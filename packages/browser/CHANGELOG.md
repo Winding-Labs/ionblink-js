@@ -1,5 +1,17 @@
 # Changelog: ionblink-js
 
+## 0.1.16 - 2026-12-04
+
+From IonBlink's own production sessions marked stuck (2026-12-03):
+
+- A dead-click check still pending when the page hides or leaves is dropped. A link that opened the next page left its
+  2.5 s timer behind; Back restored the page from the back/forward cache and the timer fired on it, so a click that
+  worked read as "nothing happened".
+- A tap on a label (a label-wrapped radio or checkbox, a chip) is one click. The browser then clicks the label's control
+  at the same spot, which counted as a second click: two taps on a chip made a rage click. That second click is no
+  longer sent as a `$click` or counted toward a rage click.
+- Extras chunk 8.84 -> 8.91 KB brotli (budget 8.92 KB).
+
 ## 0.1.15 - 2026-12-03
 
 From IonBlink's own production sessions without a recording (2026-12-03, one day: 385 recorded, 64 not):

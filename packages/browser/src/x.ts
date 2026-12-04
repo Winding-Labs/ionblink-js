@@ -157,6 +157,8 @@ export function start(api: XApi, navStart: number): XHandle {
     visibilitychange: (_e: Event, t, hidden) => {
       vis = !hidden
       lastA = 0
+      // (a page leaving hides first, so a dead-click check pending for a click before it stops: auto.ts)
+      if (hidden) auto.hide(t)
       if (c()) sig.visibility(!!hidden, t)
     },
     // `bf`: the page came back from the back/forward cache. The player is showing the page visited since, so the
