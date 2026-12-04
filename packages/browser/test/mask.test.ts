@@ -318,6 +318,49 @@ describe('autocapture never sends values', () => {
     for (const t of [1000, 1200, 1400]) auto.click({ target: btn, clientX: 50, clientY: 20 } as unknown as MouseEvent, t)
     expect(out.filter((e) => e === '$rage_click').length).toBe(1)
   })
+
+  test('a tap on a label-wrapped radio is one click: two taps are no rage click', () => {
+    document.body.innerHTML = `<label id="food"><input type="radio" name="topic" value="food"> Food</label>`
+    const out: string[] = []
+    const auto = createAuto({ level: () => 'inputs', capture: (e) => out.push(e), on: () => true, lastNav: () => 0 })
+    const label = document.querySelector('#food')
+    const radio = document.querySelector('#food input')
+    const tap = (t: number) => {
+      auto.click({ target: label, clientX: 50, clientY: 20 } as unknown as MouseEvent, t)
+      // the browser then clicks the label's control, at the same spot
+      auto.click({ target: radio, clientX: 50, clientY: 20 } as unknown as MouseEvent, t + 1)
+    }
+    tap(1000)
+    tap(1400)
+    expect(out.filter((e) => e === '$rage_click').length).toBe(0)
+    expect(out.filter((e) => e === '$click').length).toBe(2)
+    // a third tap within the second is a rage click, as on any control
+    tap(1800)
+    expect(out.filter((e) => e === '$rage_click').length).toBe(1)
+    // a click right on the radio (no label in between) counts as itself
+    auto.click({ target: radio, clientX: 50, clientY: 20 } as unknown as MouseEvent, 5000)
+    expect(out.filter((e) => e === '$click').length).toBe(4)
+  })
+
+  test('a dead-click check pending when the page hides or leaves is dropped (Back restores it later)', () => {
+    document.body.innerHTML = `<a id="go" href="/next">Next</a>`
+    const timers: (() => void)[] = []
+    const orig = globalThis.setTimeout
+    globalThis.setTimeout = ((f: () => void) => (timers.push(f), 0)) as unknown as typeof setTimeout
+    try {
+      const out: string[] = []
+      const auto = createAuto({ level: () => 'inputs', capture: (e) => out.push(e), on: () => true, lastNav: () => 0 })
+      const a = document.querySelector('#go')
+      auto.click({ target: a, clientX: 5, clientY: 5 } as unknown as MouseEvent, 1000)
+      auto.hide(1200) // the link opened the next page; Back brings this one back from the cache
+      auto.click({ target: a, clientX: 5, clientY: 5 } as unknown as MouseEvent, 2000)
+      for (const f of timers) f()
+      expect(timers.length).toBe(2)
+      expect(out.filter((e) => e === '$dead_click').length).toBe(1)
+    } finally {
+      globalThis.setTimeout = orig
+    }
+  })
 })
 
 describe('replay records no secret', () => {
