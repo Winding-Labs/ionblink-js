@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- A site with its own web component, and the UI three browser extensions add to it (made here by the page's
+         script, as a content script would): a Readwise-style highlighter (by name; its host first, its stylesheet a
+         moment later), an unnamed one with the extension reset that is there before recording starts, and one whose
+         first rule points at its own package. Replays keep the site's text, component and clicks and none of the
+         extensions' bytes (demo/verify.ts, scenario G). ?noext=1 leaves the extensions out (the baseline). -->
+    <title>IonBlink extension UI</title>
+    <script src="{{API}}/sdk/v1.js" data-key="{{KEY}}" async></script>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 0; padding: 24px; color: #111; }
+      h1 { margin: 0 0 8px; }
+      #buy { margin-top: 16px; padding: 10px 16px; font: inherit; }
+    </style>
+  </head>
+  <body>
+    <h1>Pricing</h1>
+    <p>Plans for teams of every size.</p>
+    <plan-card></plan-card>
+    <button id="buy">Buy Team</button>
+    <p id="status"></p>
+    <script>
+      // the site's own web component: a shadow root with its own styles, text and a button
+      customElements.define(
+        'plan-card',
+        class extends HTMLElement {
+          connectedCallback() {
+            if (this.shadowRoot) return
+            const r = this.attachShadow({ mode: 'open' })
+            r.innerHTML =
+              '<style>:host { display: block; border: 1px solid #ddd; border-radius: 12px; padding: 16px; max-width: 320px } h2 { margin: 0 0 8px } button { font: inherit; padding: 8px 12px }</style>' +
+              '<h2>SITEPLAN Team</h2><p>$12 a seat</p><button id="pick">Choose plan</button>'
+            r.getElementById('pick').addEventListener('click', () => (document.getElementById('status').textContent = 'SITECHOSEN Team'))
+          }
+        },
+      )
+      document.getElementById('buy').addEventListener('click', () => (document.getElementById('status').textContent = 'SITEBOUGHT Team'))
+
+      // an extension's stylesheet: 8 inline PNGs of ~27 KB (random base64, as incompressible as real ones) and 40 KB of
+      // rules, after `first`
+      const b64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+      const png = () => {
+        let s = 'data:image/png;base64,iVBORw0KGgoEXTPNGMARK'
+        for (let i = 0; i < 27000; i++) s += b64[(Math.random() * 64) | 0]
+        return s
+      }
+      const sheet = (first) => {
+        let css = first + '.tip{position:fixed;right:16px;bottom:16px;font:14px system-ui;background:#fff;padding:8px}'
+        for (let i = 0; i < 8; i++) css += `.icon-${i}{width:16px;height:16px;background:url(${png()})}`
+        for (let i = 0; i < 800; i++) css += `.ext-r${i}{margin:${i % 7}px;color:#${(i * 4099).toString(16).padStart(6, '0').slice(-6)}}`
+        return css
+      }
+      if (!/noext/.test(location.search)) {
+        // unnamed, there from the start, its host on <html>: the reset first
+        const early = document.createElement('x-fake-highlighter')
+        document.documentElement.appendChild(early)
+        early.attachShadow({ mode: 'open' }).innerHTML = `<style>${sheet(':host > * { all: initial } :host > style { display: none }')}</style><div class="tip">EXTTEXT Save highlight</div>`
+      }
+      // Readwise, once recording runs: its host, then (50 ms later) its stylesheet and UI straight into its shadow root
+      window.addExtensions = () => {
+        if (/noext/.test(location.search)) return
+        const h = document.createElement('readwise-tooltip-container')
+        document.body.appendChild(h)
+        const r = h.attachShadow({ mode: 'open' })
+        setTimeout(() => (r.innerHTML = `<style>${sheet(':host>*{all:initial}:host>style{display:none}')}</style><div><div class="tip">EXTTEXT Saved to Readwise</div></div>`), 50)
+        // a coupon finder whose first rule loads a font from its own package
+        const c = document.createElement('div')
+        c.className = 'coupon-bar-root'
+        document.documentElement.appendChild(c)
+        c.attachShadow({ mode: 'open' }).innerHTML =
+          `<style>${sheet('@font-face { font-family: cb; src: url(chrome-extension://abcdefghijklmnopabcdefghijklmnop/fonts/cb.woff2) }')}</style><div class="tip">EXTTEXT 3 coupons found</div>`
+      }
+    </script>
+  </body>
+</html>

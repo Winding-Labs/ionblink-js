@@ -10,6 +10,7 @@
 //        /tag.html    the one-line script tag
 //        /npm.html    the npm ESM build (dist/esm) with an import map, as a bundler would load it
 //        /privacy.html  secrets rrweb's own masking misses (contenteditable, hidden field, meta, shadow DOM, iframe URL)
+//        /extension.html  a site's own web component beside browser extensions' UI (?noext=1: without them)
 //
 // The page is served from http://localhost:<port> and the SDK + ingest from http://127.0.0.1:<port>, so the demo
 // runs the real cross-origin path: CORS-simple text/plain POSTs and the lazy chunks loaded with SRI.
@@ -52,7 +53,7 @@ export function start(port = Number(process.env.PORT) || 8787, quiet = false) {
       if (url.pathname === '/favicon.ico') return new Response(null, { status: 204 })
       if (url.pathname.startsWith('/api/')) return Response.json({ ok: url.pathname !== '/api/fail' }, { status: url.pathname === '/api/fail' ? 500 : 200, headers: cors })
       if (url.pathname.startsWith('/embed/')) return new Response('<p>embedded</p>', { headers: { 'content-type': 'text/html; charset=utf-8' } })
-      if (url.pathname === '/' || url.pathname.startsWith('/spa/') || url.pathname === '/tag.html' || url.pathname === '/npm.html' || url.pathname === '/privacy.html') {
+      if (url.pathname === '/' || url.pathname.startsWith('/spa/') || url.pathname === '/tag.html' || url.pathname === '/npm.html' || url.pathname === '/privacy.html' || url.pathname === '/extension.html') {
         const file = url.pathname === '/' || url.pathname.startsWith('/spa/') ? 'index.html' : url.pathname.slice(1)
         const key = /^ib_pk_\w{1,40}$/.test(url.searchParams.get('key') || '') ? url.searchParams.get('key')! : 'ib_pk_demo'
         const html = readFileSync(join(root, 'demo', file), 'utf8').replaceAll('{{API}}', api).replaceAll('{{KEY}}', key)
