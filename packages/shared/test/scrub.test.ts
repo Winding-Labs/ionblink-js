@@ -55,13 +55,13 @@ describe('scrubSecrets: a replay at off keeps contacts, never secrets', () => {
   })
   test('cards, whole or half typed, and keys are starred', () => {
     expect(scrubSecrets('4242424242424242')).not.toContain('4242')
-    for (const half of ['5555 5555 5555 444', '5555-5555-5555-444', '3782 822463 1000', '4242 4242 4'])
+    for (const half of ['5555 5555 5555 444', '5555-5555-5555-444', '3782 822463 1000', '3782 822463', '3782 82246', '4242 4242 4'])
       expect(scrubSecrets(`card ${half}`)).toBe(`card ${half.replace(/\S/g, '*')}`)
     expect(scrubSecrets('123-45-6789')).not.toContain('6789')
     expect(scrubSecrets('sk_live_' + 'a'.repeat(24))).not.toContain('aaaa')
   })
   test('dates, years, prices and short numbers stay', () => {
-    for (const t of ['2026-12-05 10:30', 'from 1999 to 2026', '$1,234.56', 'room 1234 5678', 'order 12345678'])
+    for (const t of ['2026-12-05 10:30', 'from 1999 to 2026', '$1,234.56', 'room 1234 5678', 'order 12345678', '0151 2345 6789', '0612 3456 78', '0800 1234 5678', '1800 555 1234'])
       expect(scrubSecrets(t)).toBe(t)
   })
 })

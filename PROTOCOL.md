@@ -380,7 +380,7 @@ against the four values (never index an object with it), bound every string and 
 - Password, card, one-time-code, PIN, secret- or token-named and hidden fields are never captured: no value, no
   length, no key timing, in no lane. Replay shows them as a fixed `********`. A `tel` field with no sign of a phone
   (autocomplete `tel`, phone/mobile/tel in its name or id) counts as a code box, as does a field named for an email or
-  phone and a code, PIN or verification. Email and phone fields are kept out the same way in autocapture and at every
+  phone and a code or PIN (a phone also a verification), or a `tel` field named for a code. Email and phone fields are kept out the same way in autocapture and at every
   masking level but `off`, where a replay records them as typed.
 - Text is scrubbed of card numbers (Luhn, and card-shaped digit groups), IBANs, SSNs, JWTs, API keys and long tokens
   before it leaves the browser, at every masking level, and of emails and phone numbers too everywhere but a replay at

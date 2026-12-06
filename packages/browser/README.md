@@ -155,7 +155,7 @@ can carry out the withdrawal. The choice is kept for 6 months.
 - Password, card, one-time-code, PIN, secret- or token-named and hidden fields are never captured at any level: no
   value, no length, no keystroke timing. Replay shows a fixed `********`. A `tel` field counts as a code box unless
   something says it's a phone (autocomplete `tel`, or phone, mobile or tel in its name or id), and so does a field
-  named for an email or phone and a code, PIN or verification (`email_code`). Email and phone fields are kept out the
+  named for an email or phone and a code or PIN, a phone and a verification, or a `tel` field named for a code (`email_code`, `mobile_code`). Email and phone fields are kept out the
   same way at every level but `off`, where they record as typed like any other field.
 - What people type in a `contenteditable` editor (or a `designMode` document) is masked like an input: at every level
   but `off`.

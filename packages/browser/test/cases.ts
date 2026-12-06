@@ -37,4 +37,12 @@ export const SENSITIVE_CASES: [string, boolean, boolean][] = [
   ['<input name="phone_pin">', true, true],
   ['<textarea name="email_verify_code"></textarea>', true, true],
   ['<textarea id="phone_code"></textarea>', false, false],
+  ['<input type="tel" name="shipping_phone">', true, false],
+  ['<input name="checkout[shipping_address][phone]">', true, false],
+  ['<input type="email" id="shippingEmail">', true, false],
+  ['<input name="verify_email">', true, false],
+  ['<input type="tel" name="mobile_code">', true, true],
+  ['<input type="tel" name="telCode">', true, true],
+  ['<input type="tel" id="mobileVerifyCode">', true, true],
+  ['<input name="emailPin">', true, true],
 ]
