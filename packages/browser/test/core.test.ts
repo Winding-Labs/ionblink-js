@@ -423,6 +423,47 @@ describe('full mode', () => {
     expect(JSON.stringify(posts)).not.toContain('SECRET')
   })
 
+  test("a full load's $page says how the browser got there (a Back press, a reload); an SPA one doesn't", async () => {
+    // ClassMetric (2026-12-05): two Back presses after a lesson, each a full load, read as the app redirecting them
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    const real = performance.getEntriesByType.bind(performance)
+    const nav = spyOn(performance, 'getEntriesByType').mockImplementation(((t: string) => (t === 'navigation' ? [{ type: 'back_forward' }] : real(t))) as typeof performance.getEntriesByType)
+    try {
+      const ib = make({}, 'full')
+      await tick(20)
+      history.pushState(null, '', '/pricing')
+      await ib.flush()
+      const pages = posts.flatMap((p) => (p.body as WebBatch).events).filter((e) => e.e === '$page')
+      expect(pages[0]!.p).toMatchObject({ nav: 'load', nav_type: 'back_forward' })
+      expect(pages[1]!.p).toMatchObject({ nav: 'push' })
+      expect((pages[1]!.p as { nav_type?: string }).nav_type).toBeUndefined()
+    } finally {
+      nav.mockRestore()
+    }
+  })
+
+  test("a page whose getEntriesByType throws still gets its $page (without nav_type) and the SDK runs on", async () => {
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    const real = performance.getEntriesByType.bind(performance)
+    const nav = spyOn(performance, 'getEntriesByType').mockImplementation(((t: string) => {
+      if (t === 'navigation') throw new Error('a page replaced it')
+      return real(t)
+    }) as typeof performance.getEntriesByType)
+    try {
+      const ib = make({}, 'full')
+      await tick(20)
+      ib.event('after_boot')
+      await ib.flush()
+      const events = posts.flatMap((p) => (p.body as WebBatch).events)
+      const page = events.find((e) => e.e === '$page')!
+      expect(page.p).toMatchObject({ nav: 'load' })
+      expect((page.p as { nav_type?: string }).nav_type).toBeUndefined()
+      expect(events.some((e) => e.e === 'after_boot')).toBe(true)
+    } finally {
+      nav.mockRestore()
+    }
+  })
+
   test('scrolling inside an element counts in $signals as inner_scrolls; the page depth reads the tall container', async () => {
     // PostHog comparison 2026-12-02: a React Native Web app scrolled its views 78 times while every $signals said
     // scrolls 0 and scroll_pct 100 (the window never scrolls)

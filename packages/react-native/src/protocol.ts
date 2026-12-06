@@ -446,7 +446,10 @@ export interface Sig {
 export interface SystemEvents {
   $set: { id?: string; email?: string; name?: string; [trait: string]: Json | undefined }
   $consent: { mode: CaptureMode; analytics: boolean; replay: boolean; source?: string }
-  $page: { path: string; from?: string; nav: 'load' | 'push' | 'replace' | 'pop' | 'hash' | 'bfcache' | 'manual'; title?: string; props?: Props }
+  /** `nav_type` (since 0.1.18, web): a full load's (`nav: 'load'`) way in, the browser's own
+   *  (`PerformanceNavigationTiming.type`): a Back or Forward press (`back_forward`) or a reload is the visitor's doing,
+   *  not the site redirecting them. Absent from older SDKs and on SPA navigations. */
+  $page: { path: string; from?: string; nav: 'load' | 'push' | 'replace' | 'pop' | 'hash' | 'bfcache' | 'manual'; nav_type?: 'navigate' | 'reload' | 'back_forward' | 'prerender'; title?: string; props?: Props }
   /** engaged_ms (visible time with input gaps capped at 5 s) and scroll_pct (deepest scroll) come from the extras
    *  chunk; they are absent when it never loaded on that page. */
   $page_leave: { path: string; ms: number; engaged_ms?: number; scroll_pct?: number }

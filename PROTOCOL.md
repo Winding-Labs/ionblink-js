@@ -223,7 +223,7 @@ property values are JSON, strings cut to 1,024 characters, at most 50 properties
 
 | Event | Payload |
 |---|---|
-| `$page` | `path`, `from?`, `nav` (`load`, `push`, `replace`, `pop`, `hash`, `bfcache`, `manual`), `title?`, `props?` |
+| `$page` | `path`, `from?`, `nav` (`load`, `push`, `replace`, `pop`, `hash`, `bfcache`, `manual`), `nav_type?` (a `load`'s way in, the browser's `PerformanceNavigationTiming.type`: `navigate`, `reload`, `back_forward`, `prerender`; web, since 0.1.18), `title?`, `props?` |
 | `$page_leave` | `path`, `ms`, `engaged_ms?`, `scroll_pct?` (the page's deepest scroll; when the page itself never scrolled, that of its tallest scrolled container at least half the viewport tall) |
 | `$set` | `id?`, `email?`, `name?`, traits |
 | `$consent` | `mode`, `analytics`, `replay`, `source?` |

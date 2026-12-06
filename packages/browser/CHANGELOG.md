@@ -1,5 +1,14 @@
 # Changelog: ionblink-js
 
+## 0.1.18 - 2026-12-05
+
+- A full page load's `$page` (`nav: 'load'`) carries `nav_type`, the browser's own navigation type
+  (`PerformanceNavigationTiming.type`: `navigate`, `reload`, `back_forward`, `prerender`). A Back press or a reload that
+  loads a whole page was indistinguishable from the site redirecting: IonBlink's review read two Back presses after a
+  lesson as "the app sent them back to Start free". SPA navigations (`push`, `replace`, `pop`, `hash`) and pages from
+  the back/forward cache (`bfcache`) already said how they came, and carry no `nav_type`.
+- Core +30 bytes (11.06 KB brotli).
+
 ## 0.1.17 - 2026-12-05
 
 Replays at masking level `off` (every site's default) show the page as people see it and what they type (owner,
