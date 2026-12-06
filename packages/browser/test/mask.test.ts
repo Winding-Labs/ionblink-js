@@ -325,6 +325,15 @@ describe('autocapture never sends values', () => {
     expect(textFor(document.querySelector('[name=password]')!, 'inputs')).toBeUndefined()
   })
 
+  test("click text leaves out a masked or blocked child's words", () => {
+    document.body.innerHTML =
+      '<div id="row" role="button"><b>Jane Doe</b> <span data-ib-block><i>Thanks, our budget is 40k</i></span>' +
+      ' <span class="ph-mask">Code 4821</span> <span class="ph-no-capture">hidden</span> <span>2h</span></div>'
+    const row = document.getElementById('row')!
+    expect(textFor(row, 'off')).toBe('Jane Doe 2h')
+    expect(textFor(row, 'inputs')).toBe('Jane Doe 2h')
+  })
+
   test('three quick clicks on one spot are a rage click', () => {
     form()
     const out: string[] = []

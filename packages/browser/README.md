@@ -170,7 +170,8 @@ can carry out the withdrawal. The choice is kept for 6 months.
 - Markup: `data-ib-mask` (or class `ib-mask`) masks an element's text and attributes, its open shadow root
   included; `data-ib-unmask` keeps a control's label at `controls`; `data-ib-block` (or `ib-block`) replaces an
   element with a placeholder in replay and stops autocapture inside it; `data-ib-no-capture` stops autocapture only;
-  `data-ib-name="checkout"` names a target.
+  `data-ib-name="checkout"` names a target. A masked or blocked element's words also stay out of the click text of
+  anything around it (a tap on a row holding a hidden reply sends the row's other words).
 - PostHog's markers work too, so a page moving from PostHog keeps hiding what it hid: class `ph-no-capture` (and
   `data-testid="ph-no-capture"`, React Native Web's `testID`) blocks like `data-ib-block`; `data-ph-mask`, class
   `ph-mask` and class `ph-sensitive` mask like `data-ib-mask`.

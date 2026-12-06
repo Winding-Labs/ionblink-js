@@ -15,7 +15,7 @@ const named = (ts: string[]): string => ts.map((t) => `input[name*=${t} i],input
 /** Fields never captured at any level: passwords, one-time codes, card numbers, other secrets and hidden fields. No
  *  value, no length, no key timing (rrweb `ignoreSelector`). `data-rr-is-password`: rrweb's mark on a password field a
  *  "show password" toggle turned into text. A `tel` field is a phone only with a sign of one (autocomplete `tel…`, a
- *  name or id with phone, mobile or tel) and none of a code (`mobile_code`, `telVerify`): sites give CVC, code and PIN
+ *  name or id with phone, mobile or tel) and none of a code (`mobile_code`, `telVerify`, `mobile_pin`): sites give CVC, code and PIN
  *  boxes `type=tel` for the number pad. A field named for an email and a code or PIN (`email_code`, `emailPin`), or for
  *  a phone and a code, verification or PIN (`phoneVerificationCode`), is a code; `pin` only ends a name (`shipping`). */
 export const SECRET =
@@ -25,6 +25,7 @@ export const SECRET =
   'input[name=pin i],input[id=pin i],textarea[name=pin i],' +
   named(SECRET_TOKENS) +
   ',input[type=tel][name*=code i],input[type=tel][id*=code i],input[type=tel][name*=verif i],input[type=tel][id*=verif i],' +
+  'input[type=tel][name$=pin i],input[type=tel][id$=pin i],' +
   (
     [
       ['email', '*=code'],
@@ -59,6 +60,9 @@ export const CONTROLS =
 // `data-ph-mask` and, from React Native Web, which can't set a class, `testID="ph-no-capture"`.
 export const MASKED = '[data-ib-mask],.ib-mask,[data-ph-mask],.ph-mask,.ph-sensitive'
 export const NO_CAPTURE = '[data-ib-no-capture],.ib-no-capture,[data-ib-block],.ib-block,.ph-no-capture'
+/** Masked, blocked or out of capture: text under one never goes into a click's text or a label (shortText). Images and
+ *  file inputs in BLOCKED hold no text. */
+const HIDDEN = MASKED + ',' + NO_CAPTURE + ',[data-testid=ph-no-capture]'
 
 /** Always blocked in replay: marked elements (ours and PostHog's), file inputs, and upload previews (`blob:` and
  *  `data:` images). */
@@ -66,6 +70,7 @@ export const BLOCKED =
   '[data-ib-block],.ib-block,.ph-no-capture,[data-testid=ph-no-capture],input[type=file],' +
   'img[src^="blob:"],img[src^="data:"],img[srcset*="blob:"],img[srcset*="data:"],source[srcset*="blob:"],source[srcset*="data:"],' +
   'video[src^="blob:"],image[href^="data:"],image[href^="blob:"]'
+
 
 /** Also blocked at level `text`: every image and video. */
 const BLOCKED_TEXT = ',img,picture,video,image'
@@ -114,7 +119,7 @@ export function looksSensitive(el: Element, contacts = true): boolean {
   }
   const nm = attr(el, 'name')
   const id = attr(el, 'id')
-  const phone = (ac.indexOf('tel') >= 0 || PHONE_RE.test(nm) || PHONE_RE.test(id)) && !/code|verif/.test(nm + ' ' + id)
+  const phone = (ac.indexOf('tel') >= 0 || PHONE_RE.test(nm) || PHONE_RE.test(id)) && !/code|verif/.test(nm + ' ' + id) && !/pin$/.test(nm) && !/pin$/.test(id)
   return (
     (tag === 'input' &&
       (type === 'password' || type === 'hidden' || (type === 'tel' && (contacts || !phone)) || (contacts && type === 'email') || el.hasAttribute('data-rr-is-password'))) ||
@@ -138,7 +143,9 @@ export function shortText(el: Element, max = 64): string {
   let steps = 0
   while (n && out.length < max + 16 && steps++ < 200) {
     const p = n.parentElement
-    if (p && !/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(p.tagName)) out += ' ' + n.nodeValue
+    // text inside a masked or blocked element stays out, as it does in the replay: a tap on a row that holds a hidden
+    // reply or code sends the row's other words only
+    if (p && !/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(p.tagName) && !closest(p, HIDDEN)) out += ' ' + n.nodeValue
     n = w.nextNode()
   }
   return out.replace(/\s+/g, ' ').trim().slice(0, max)

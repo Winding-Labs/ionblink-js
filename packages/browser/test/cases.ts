@@ -45,4 +45,6 @@ export const SENSITIVE_CASES: [string, boolean, boolean][] = [
   ['<input type="tel" name="telCode">', true, true],
   ['<input type="tel" id="mobileVerifyCode">', true, true],
   ['<input name="emailPin">', true, true],
+  ['<input type="tel" name="mobile_pin">', true, true],
+  ['<input type="tel" id="telPin">', true, true],
 ]

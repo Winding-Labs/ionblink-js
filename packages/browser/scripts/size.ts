@@ -81,7 +81,7 @@
 // clicks toward a rage click.
 // 0.1.17 (2026-12-05): extras 8.92 -> 8.96 KB and replay 24.95 -> 24.97 KB (~+40 bytes): a replay at `off` keeps emails
 // and phone numbers in page text and typed values (scrubSecrets) and records email and phone fields (SECRET). Then
-// extras -> 9.15 KB, replay -> 25.25 KB, npm initial 11.52 -> 11.59 KB (~+250 bytes, reviews of #24): a `tel` field with no
+// extras -> 9.20 KB, replay -> 25.25 KB, npm initial 11.52 -> 11.59 KB (~+300 bytes, reviews of #24; click text skips hidden children): a `tel` field with no
 // sign of a phone and an email/phone-named code field stay secret, and card-shaped digit groups stay starred at `off`.
 import { build } from 'esbuild'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -140,7 +140,7 @@ const core = (): string =>
     .replace(/(sha\d+-)([A-Za-z0-9+/]+=*)/g, (_, a: string, h: string) => a + 'A'.repeat(h.length))
 const rows: [string, number, number, number][] = [
   ['core (dist/v1.js, hashes zeroed)', br(core()), gz(core()), 11.03 * 1024],
-  [`extras chunk (dist/${xf})`, br(file(xf)), gz(file(xf)), 9.15 * 1024],
+  [`extras chunk (dist/${xf})`, br(file(xf)), gz(file(xf)), 9.20 * 1024],
   [`replay chunk (dist/${rf})`, br(file(rf)), gz(file(rf)), 25.25 * 1024],
   [`inspector chunk (dist/${inf})`, br(file(inf)), gz(file(inf)), 4 * 1024],
   ['snippet (dist/snippet.min.js)', br(file('snippet.min.js')), gz(file('snippet.min.js')), 0.3 * 1024],
