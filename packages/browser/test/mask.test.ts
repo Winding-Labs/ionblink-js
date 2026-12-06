@@ -292,7 +292,7 @@ describe('sensitive fields', () => {
     expect(document.createElement('grammarly-desktop-integration').matches(BLOCKED)).toBe(true)
     // others: the reset that shuts the page's CSS out, first; or a file of the extension's own
     expect(extensionUi(host('x-highlighter', ':host > * { all: initial } :host > style { display: none } .tip { color: red }'))).toBe(true)
-    expect(extensionUi(host('div', ':host>*{all:initial}.tip{color:red}'))).toBe(true)
+    expect(extensionUi(host('div', '.tip { background: url(chrome-extension://abcdef/i.png) }'))).toBe(true)
     expect(extensionUi(host('x-coupons', '@font-face { font-family: x; src: url(chrome-extension://abcdef/f.woff2) } .a { color: red }'))).toBe(true)
     expect(extensionUi(host('x-notes', ':host > * { all: initial }', true))).toBe(true)
     // a <link> to its own file, before it has loaded
@@ -308,6 +308,7 @@ describe('sensitive fields', () => {
       host('my-embed', ':host { all: initial; display: block }'), // a widget resetting only its host
       host('my-list', '.row { color: red } :host > * { all: initial }'), // the reset, but not first
       host('my-empty', ''),
+      host('div', ':host>*{all:initial}.tip{color:red}'), // a site's embed on a <div>: the reset alone isn't enough
       host('my-media', '@media (min-width: 1px) { :host > * { all: initial } }'), // a grouping rule's body isn't read
     ]
     // a component the page defined that shuts the page's CSS out the same way (an embedded widget): still the site's

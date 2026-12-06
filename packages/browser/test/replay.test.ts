@@ -365,6 +365,10 @@ describe("browser extensions' UI", () => {
     // the site's own: into its component's shadow root, and the page
     expect(cut.under(add(20, el(21, 'p', { isShadow: true })))).toBe(false)
     expect(cut.under(add(1, el(2, 'section')))).toBe(false)
+    // a site's node placed before one left out goes last: the player never got that one
+    const before = { parentId: 20, nextId: 11, node: el(22, 'p', { isShadow: true }) }
+    expect(cut.under(before)).toBe(false)
+    expect(before.nextId).toBeNull()
     // a shadow host the site blocks: nothing goes into it while it is blocked (rrweb's leak); once it isn't, as before
     expect(cut.under(add(50, el(51, 'p', { isShadow: true })))).toBe(true)
     chat.removeAttribute('data-ib-block')

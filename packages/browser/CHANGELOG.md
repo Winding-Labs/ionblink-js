@@ -12,9 +12,9 @@ sample, and one session went 12.6 MB -> 0.30 MB without it.
   Each is an empty box of the same size, as a blocked element is.
 - Found by what they load: a shadow host whose root links a file from an extension (`chrome-extension://`,
   `moz-extension://`, `safari-web-extension://`) or whose first sheet's first rule points at one, or whose first rule
-  is the reset an extension puts between the page's CSS and its own, `:host > * { all: initial }`, on an element the
-  page never defined (content scripts can't define custom elements; a site's components are defined). Its shadow root
-  is left out; the element and its light DOM stay. A site's own web component can't load an extension's file, so it is
+  is the reset an extension puts between the page's CSS and its own, `:host > * { all: initial }`, on a custom element
+  the page never defined (content scripts can't define custom elements; a site's components are defined, and a site's
+  widget on a `<div>` needs more than the reset). Its shadow root is left out; the element and its light DOM stay. A site's own web component can't load an extension's file, so it is
   recorded as before. At most 3 elements and one rule (never an `@media` body) are read per shadow host.
 - Nothing added later into a blocked shadow root is sent: rrweb leaves a blocked host's shadow root out of a snapshot
   but recorded nodes added straight into it afterwards (Readwise adds its stylesheet after its host). This holds for a
@@ -23,7 +23,7 @@ sample, and one session went 12.6 MB -> 0.30 MB without it.
   sent again with every full snapshot, are dropped too.
 - In headless Chrome, a page with four such extensions (8 inline PNGs and 40 KB of rules each) sent 671.5 KB of replay
   with 0.1.18 and sends 2.1 KB, against 1.9 KB for the page without them, at 1440 px and at 390 px.
-- Replay chunk +~590 bytes (25.78 KB brotli).
+- Replay chunk +~680 bytes (25.86 KB brotli).
 
 ## 0.1.18 - 2026-12-05
 

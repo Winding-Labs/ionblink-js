@@ -183,8 +183,8 @@ can carry out the withdrawal. The choice is kept for 6 months.
 - Browser extensions' UI (a highlighter's tooltip, a coupon finder's bar) is blocked in replay: it is the visitor's
   tool, not your page. A shadow host is an extension's when IonBlink knows its name (Readwise, Grammarly, TopCashback,
   Gigabrain: an empty box in the replay), or when its shadow root loads a file from an extension (`chrome-extension://`,
-  `moz-extension://`, `safari-web-extension://`) or opens with `:host > * { all: initial }` on an element your page
-  didn't define (its shadow root is left out). Your own web components are recorded as they are.
+  `moz-extension://`, `safari-web-extension://`) or opens with `:host > * { all: initial }` on a custom element your
+  page didn't define (its shadow root is left out). Your own web components are recorded as they are.
 - Image URLs: a path segment holding an email, a long token or id, a phone or card number is replaced by `:redacted`
   (a built asset's hashed name stays), so such an image doesn't show in the player. For images anyone may open whose
   names are ids (a map place's photos, a CMS's uploads), list their paths on your origin:

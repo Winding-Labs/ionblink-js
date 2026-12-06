@@ -67,7 +67,7 @@ export interface Change {
   id?: number
   styleId?: number
   styles?: { styleId: number }[]
-  adds?: { parentId: number; node: SNode }[]
+  adds?: { parentId: number; nextId?: number | null; node: SNode }[]
   removes?: { parentId: number; id: number }[]
   texts?: { id: number }[]
   attributes?: { id: number; attributes: Record<string, unknown> }[]
@@ -90,8 +90,9 @@ export function createCut(
   /** Takes an extension's shadow root out of a serialized element (a snapshot's or an added tree's). */
   node: (n: SNode) => void
   /** Whether an added node is left out (with everything under it): under a node left out, or straight into the shadow
-   *  root of a host that is blocked or extension UI. */
-  under: (a: { parentId: number; node: SNode }) => boolean
+   *  root of a host that is blocked or extension UI. One that goes before a node left out goes last instead (the
+   *  player can't place it before a node it never got). */
+  under: (a: { parentId: number; nextId?: number | null; node: SNode }) => boolean
   /** Takes out of a change what touches a node left out; false when nothing is left. `snap`: a full snapshot started
    *  (rrweb numbers style sheets from 1 again). */
   keep: (d: Change) => boolean
@@ -121,6 +122,7 @@ export function createCut(
       let h: Element | null
       const left = cut.has(a.parentId) || (!!a.node.isShadow && !!(h = el(a.parentId)) && (h.matches(block) || extensionUi(h)))
       if (left) out([a.node])
+      else if (a.nextId != null && cut.has(a.nextId)) a.nextId = null
       return left
     },
     keep(d) {

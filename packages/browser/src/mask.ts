@@ -85,8 +85,9 @@ const EXT_URL = /(chrome|moz|safari-web)-extension:\/\//
  *    among its first elements, or its first sheet's first rule (an `@import`, an `@font-face`, a style rule's `url()`).
  *    A site's own component can't: a visitor without that extension would see it broken. Or
  *  - opens its first sheet with `:host > * { all: initial }`, the reset an extension puts between the page's CSS and its
- *    own UI, on a host the page never defined. A content script can't define custom elements, and a site's components
- *    are defined, so a site's widget that shuts the page's CSS out the same way is still recorded.
+ *    own UI, on a custom element (a hyphenated tag) the page never defined. A content script can't define custom
+ *    elements, and a site's components are defined; a site's widget on a `<div>` that shuts the page's CSS out the
+ *    same way is recorded too.
  *  Reads at most 3 elements, one sheet and one rule (never an `@media` or `@layer`'s whole body), so a page full of
  *  components costs nothing to check. */
 export function extensionUi(el: Element | null): boolean {
@@ -105,7 +106,8 @@ export function extensionUi(el: Element | null): boolean {
     // a style rule's selector and its own declarations (not its nested rules), an @import or an @font-face
     const t = !rule ? '' : rule.type === 1 ? rule.selectorText + '{' + rule.style.cssText : rule.type === 3 || rule.type === 5 ? rule.cssText : ''
     if (EXT_URL.test(t)) return true
-    return t.slice(0, 40).replace(/\s+/g, '').indexOf(':host>*{all:initial') === 0 && !customElements.get(el!.localName)
+    const name = el!.localName
+    return name.indexOf('-') > 0 && t.slice(0, 40).replace(/\s+/g, '').indexOf(':host>*{all:initial') === 0 && !customElements.get(name)
   } catch (e) {
     return false // a sheet the page can't read, or no custom elements: not shown to be an extension's
   }
