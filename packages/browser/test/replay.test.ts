@@ -1,5 +1,5 @@
 import { describe, expect, setSystemTime, test } from 'bun:test'
-import { createCheckout, createLimit, start as startReplay } from '../src/replay'
+import { createCheckout, createCut, createLimit, start as startReplay, type Change, type SNode } from '../src/replay'
 import { LIMITS, type RrwebEvent } from '../src/protocol'
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -289,5 +289,91 @@ describe('extra full snapshots', () => {
     } finally {
       h!.stop()
     }
+  })
+})
+
+describe("browser extensions' UI", () => {
+  const PNG = 'data:image/png;base64,iVBORw0KGgo' + 'A'.repeat(27000)
+  /** A shadow host holding `css` in a <style> and `html`, appended to `parent`. */
+  const host = (parent: Element, tag: string, css: string, html: string): Element => {
+    const h = document.createElement(tag)
+    parent.appendChild(h)
+    h.attachShadow({ mode: 'open' }).innerHTML = `<style>${css}</style>${html}`
+    return h
+  }
+  const nodes = (n: SNode, out: SNode[] = []): SNode[] => {
+    out.push(n)
+    for (const c of n.childNodes || []) nodes(c, out)
+    return out
+  }
+
+  test("the snapshot keeps the site's components and has an empty box for each extension's host", () => {
+    document.body.innerHTML = '<main id="app"><h1>Pricing</h1><button id="buy">Buy</button></main>'
+    host(document.getElementById('app')!, 'my-widget', ':host { display: block } .title { font-weight: 600 }', '<p class="site-title">Plans</p><slot></slot>')
+    host(document.body, 'readwise-tooltip-container', `:host>*{all:initial}.icon{background:url(${PNG})}`, '<div class="Toastify"></div>')
+    host(document.body, 'x-highlighter', `:host > * { all: initial } .logo { background: url(${PNG}) }`, '<div class="tip">Save</div>')
+    const sent: RrwebEvent[] = []
+    const h = startReplay({ level: 'off', mask: [], block: [], send: (b) => void sent.push(...b), every: () => 10, stop: () => {}, report: (w, e) => {
+      throw new Error(w + ': ' + String(e))
+    }, cfg: () => undefined, opts: {}, fresh: true })
+    if (typeof h === 'string') throw new Error('replay declined: ' + h)
+    h.stop()
+    const snap = sent.find((e) => e.type === 2)!
+    const json = JSON.stringify(snap)
+    expect(json).not.toContain('iVBORw0KGgo') // no extension's bytes
+    expect(json).not.toContain('Toastify')
+    expect(json).not.toContain('class="tip"')
+    const all = nodes((snap.data as { node: SNode }).node)
+    const tag = (t: string) => all.find((n) => (n as { tagName?: string }).tagName === t)!
+    for (const t of ['readwise-tooltip-container', 'x-highlighter']) {
+      expect(tag(t).attributes).toEqual({ rr_width: '0px', rr_height: '0px' }) // an empty box, as rrweb blocks
+      expect(tag(t).childNodes).toEqual([])
+    }
+    // the site's own component, shadow root and all
+    const w = tag('my-widget')
+    expect(w.isShadowHost).toBe(true)
+    expect(nodes(w).some((n) => n.attributes && n.attributes.class === 'site-title')).toBe(true)
+    expect(nodes(w).some((n) => n.attributes && String(n.attributes._cssText).includes('font-weight'))).toBe(true)
+    expect(all.some((n) => n.attributes && n.attributes.id === 'buy')).toBe(true)
+  })
+
+  test('nothing added later under a blocked host or into an extension\'s shadow root goes; the site\'s changes do', () => {
+    document.body.innerHTML = ''
+    const site = host(document.body, 'my-widget', ':host { display: block }', '<p>Plans</p>')
+    const late = document.createElement('x-notes') // its sheet arrives after the host was recorded
+    document.body.appendChild(late)
+    late.attachShadow({ mode: 'open' }).innerHTML = '<style>:host > * { all: initial }</style><div></div>'
+    const live: Record<number, Element> = { 1: document.body, 10: document.createElement('readwise-tooltip-container'), 20: site, 30: late }
+    const cut = createCut((id) => live[id] || null)
+    const el = (id: number, tagName: string, extra: Partial<SNode> = {}): SNode => ({ type: 2, id, tagName, attributes: {}, childNodes: [], ...extra }) as SNode
+    // rrweb's box for a blocked host (blockSelector), and a site's component, from the snapshot
+    expect(cut.box(el(10, 'readwise-tooltip-container', { attributes: { rr_width: '0px', rr_height: '0px' }, isShadowHost: true }))).toBe(true)
+    expect(cut.box(el(20, 'my-widget', { isShadowHost: true }))).toBe(false)
+    expect(cut.box(el(30, 'x-notes', { isShadowHost: true }))).toBe(true) // its sheet is there by now
+    const add = (parentId: number, node: SNode) => ({ parentId, node })
+    // Readwise adds its style straight into its shadow root (rrweb records it: the root isn't inside the box)
+    expect(cut.under(add(10, el(11, 'style', { isShadow: true, childNodes: [{ type: 3, id: 12 } as SNode] })))).toBe(true)
+    expect(cut.under(add(11, el(13, 'div')))).toBe(true) // and under what was left out
+    expect(cut.under(add(30, el(31, 'div', { isShadow: true })))).toBe(true)
+    // the site's: into its component's shadow root, and the page
+    expect(cut.under(add(20, el(21, 'p', { isShadow: true })))).toBe(false)
+    expect(cut.under(add(1, el(2, 'section')))).toBe(false)
+    const d: Change = {
+      source: 0,
+      adds: [],
+      texts: [{ id: 12 }, { id: 21 }],
+      attributes: [{ id: 10, attributes: { 'data-active': 'true' } }, { id: 13, attributes: { class: 'open' } }, { id: 2, attributes: { class: 'shown' } }],
+      removes: [{ parentId: 11, id: 12 }, { parentId: 1, id: 10 }],
+    }
+    expect(cut.keep(d)).toBe(true)
+    expect(d.texts).toEqual([{ id: 21 }])
+    expect(d.attributes).toEqual([{ id: 2, attributes: { class: 'shown' } }])
+    expect(d.removes).toEqual([{ parentId: 1, id: 10 }]) // the host itself leaving the page still goes
+    // a change all inside the extension: dropped whole; so are a click and a scroll on its nodes
+    expect(cut.keep({ source: 0, adds: [], texts: [{ id: 12 }], attributes: [], removes: [] })).toBe(false)
+    expect(cut.keep({ source: 2, id: 13 })).toBe(false)
+    expect(cut.keep({ source: 3, id: 31 })).toBe(false)
+    expect(cut.keep({ source: 2, id: 21 })).toBe(true) // a click on the site's component
+    expect(cut.keep({ source: 15, id: 10 })).toBe(true) // adopted sheets may be shared with the page: kept
   })
 })

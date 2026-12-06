@@ -180,6 +180,11 @@ can carry out the withdrawal. The choice is kept for 6 months.
   `color-scheme`, a cross-origin iframe's URL is masked like a link, and inline handlers, `nonce` and `srcdoc` are
   dropped.
 - `blob:` and `data:` images and file inputs are always blocked in replay.
+- Browser extensions' UI (a highlighter's tooltip, a coupon finder's bar) is blocked in replay: it is the visitor's
+  tool, not your page. A shadow host is an extension's when IonBlink knows its name (Readwise, Grammarly, TopCashback,
+  Gigabrain) or when its shadow root's first style sheet is an extension's file (`chrome-extension://`,
+  `moz-extension://`, `safari-web-extension://`), or starts by pointing at one or with `:host > * { all: initial }`.
+  Your own web components are recorded as they are.
 - Image URLs: a path segment holding an email, a long token or id, a phone or card number is replaced by `:redacted`
   (a built asset's hashed name stays), so such an image doesn't show in the player. For images anyone may open whose
   names are ids (a map place's photos, a CMS's uploads), list their paths on your origin:

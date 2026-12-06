@@ -1,5 +1,25 @@
 # Changelog: ionblink-js
 
+## 0.1.19 - 2026-12-05
+
+Replays leave out the UI browser extensions put into pages. It is the visitor's tool, not the site, and it was most of
+what IonBlink stored: Readwise's highlighter (`<readwise-tooltip-container>`: 8 inline PNGs, fonts and 315 KB of CSS in
+its shadow root, recorded again in every full snapshot) was 66.5% of stored replay bytes in a 42-session production
+sample, and one session went 12.6 MB -> 0.30 MB without it.
+
+- Blocked by name, before rrweb reads them: Readwise, Grammarly (`grammarly-desktop-integration`), TopCashback
+  (`#tcb-extension-us-wrapper`) and Gigabrain (`#gigabrain-shadow-global`), the extensions IonBlink's own replays held.
+- Blocked by what they load: a shadow host whose root's first style sheet is a file from an extension
+  (`chrome-extension://`, `moz-extension://`, `safari-web-extension://`), or whose first rule points at one or is the
+  reset an extension puts between the page's CSS and its own, `:host > * { all: initial }`. A site's own web component
+  can't load an extension's file and doesn't start by wiping everything it inherits from its page, so it is recorded as
+  before. One sheet's first rule is read per shadow host.
+- Each becomes an empty box of the same size, as a blocked element does. Nothing added later inside it is sent either:
+  rrweb leaves a blocked shadow host's children out of a snapshot but recorded nodes added straight into its shadow
+  root afterwards (Readwise adds its stylesheet after its host). That also holds for a site's own `data-ib-block`
+  shadow host.
+- Replay chunk +~500 bytes (25.69 KB brotli).
+
 ## 0.1.18 - 2026-12-05
 
 - A full page load's `$page` (`nav: 'load'`) carries `nav_type`, the browser's own navigation type

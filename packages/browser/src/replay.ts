@@ -7,7 +7,7 @@
 import { record } from '@rrweb/record'
 import { LIMITS, type ReplayOffReason, type RrwebEvent } from './protocol'
 import type { InspectHandle, InspectStart, ReplayApi, ReplayHandle } from './types'
-import { inliner, maskAttrsFn, publicPaths, replayOptions, validSelectors } from './mask'
+import { extensionUi, inliner, maskAttrsFn, publicPaths, replayOptions, validSelectors } from './mask'
 import { maskUrl, scrub, seg } from './scrub'
 
 /** Raw size estimate per chunk (a full snapshot always goes in one of its own, counted at its real length). Gzip usually lands under the 60 KB batch cap, and the
@@ -49,12 +49,81 @@ let hid = false
 /** No recording has started on this page yet (the first-burst snapshot is for the page load's first one). */
 let first = true
 
-/** rrweb's serialized node (rrweb-snapshot): type 2 is an element. */
-interface SNode {
+/** rrweb's serialized node (rrweb-snapshot): type 2 is an element. `isShadowHost`: it has an open shadow root;
+ *  `isShadow`: it is a child of one. */
+export interface SNode {
   type: number
   id: number
   attributes?: Record<string, unknown>
   childNodes?: SNode[]
+  isShadowHost?: boolean
+  isShadow?: boolean
+}
+
+/** The data of a mutation (incremental source 0) or of another incremental event (`id`: the node it is about). */
+export interface Change {
+  source?: number
+  id?: number
+  adds?: { parentId: number; node: SNode }[]
+  removes?: { parentId: number; id: number }[]
+  texts?: { id: number }[]
+  attributes?: { id: number; attributes: Record<string, unknown> }[]
+}
+
+/** Blocked elements and browser extensions' UI in the stream: each is an empty box of its size, as rrweb draws a
+ *  blocked element, and nothing under it is sent. rrweb leaves a blocked shadow host's children out of a snapshot but
+ *  still records nodes added straight into its shadow root later (Readwise adds its 315 KB style after its host), and
+ *  it records in full an extension's host it isn't told to block (mask.ts extensionUi finds those). `cut` holds the
+ *  boxes' ids and those of every node left out under them. `el`: the live element for an id. */
+export function createCut(el: (id: number) => Element | null): {
+  /** Whether a serialized element is a box: rrweb's (rr_width), or extension UI, made one here. */
+  box: (n: SNode) => boolean
+  /** Whether an added node goes under a box or into an extension's shadow root (its ids are then cut too). */
+  under: (a: { parentId: number; node: SNode }) => boolean
+  /** Takes out of a change what touches a cut node (a removal of the box itself stays); false when nothing is left. */
+  keep: (d: Change) => boolean
+} {
+  const cut = new Set<number>()
+  const drop = (ns: SNode[] | undefined): void => {
+    const st = ns ? ns.slice() : []
+    while (st.length) {
+      const k = st.pop()!
+      cut.add(k.id)
+      if (k.childNodes) for (const c of k.childNodes) st.push(c)
+    }
+  }
+  return {
+    box(n) {
+      const a = n.attributes || {}
+      if (!('rr_width' in a)) {
+        const e = n.isShadowHost ? el(n.id) : null
+        if (!e || !extensionUi(e)) return false
+        const r = e.getBoundingClientRect()
+        n.attributes = { class: a.class, rr_width: r.width + 'px', rr_height: r.height + 'px' }
+        drop(n.childNodes)
+        n.childNodes = []
+      }
+      cut.add(n.id)
+      return true
+    },
+    under(a) {
+      // a node added into a shadow root whose sheet arrived after its host was recorded
+      if (!cut.has(a.parentId) && !(a.node.isShadow && extensionUi(el(a.parentId)))) return false
+      cut.add(a.parentId)
+      drop([a.node])
+      return true
+    },
+    keep(d) {
+      if (!cut.size) return true
+      // adopted style sheets stay: one sheet can be shared with the page's own elements, and only its first adopter's
+      // event carries its rules
+      if (d.source !== 0) return d.source === 15 || d.id === undefined || !cut.has(d.id)
+      if (d.texts) d.texts = d.texts.filter((t) => !cut.has(t.id))
+      if (d.attributes) d.attributes = d.attributes.filter((m) => !cut.has(m.id))
+      if (d.removes) d.removes = d.removes.filter((m) => !cut.has(m.parentId))
+      return !!((d.adds && d.adds.length) || (d.texts && d.texts.length) || (d.attributes && d.attributes.length) || (d.removes && d.removes.length))
+    },
+  }
 }
 
 /** `loadInspect`: the inspector chunk, from the build's entry (replay-cdn.ts: a script with integrity; replay-npm.ts:
@@ -89,36 +158,44 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
     const n = record.mirror.getNode(id) as Node | null
     return n && n.nodeType === 1 ? (n as Element) : null
   }
-  /** Masks the attributes of a serialized tree (iterative: DOM depth is unbounded) and counts its nodes. */
+  const cut = createCut(el)
+  /** Masks the attributes of a serialized tree (iterative: DOM depth is unbounded), empties blocked elements and
+   *  extension UI (createCut), and counts its nodes. */
   function walk(root: SNode | undefined): number {
     const st = root ? [root] : []
     let c = 0
     while (st.length) {
       const n = st.pop()!
       c++
-      if (n.type === 2 && n.attributes) fix(n.attributes, el(n.id), false)
+      if (n.type === 2 && n.attributes) {
+        if (cut.box(n)) continue
+        fix(n.attributes, el(n.id), false)
+      }
       if (n.childNodes) for (const k of n.childNodes) st.push(k)
     }
     return c
   }
-  /** Attribute values and the page URL leave the browser only through here (rrweb has no hook for either). */
-  function maskEvent(ev: RrwebEvent): void {
-    const d = ev.data as {
-      href?: string
-      node?: SNode
-      source?: number
-      adds?: { node: SNode }[]
-      attributes?: { id: number; attributes: Record<string, unknown> }[]
-    } | null
-    if (!d) return
+  /** Attribute values and the page URL leave the browser only through here (rrweb has no hook for either). False when
+   *  nothing of the event is left (all of it was under a blocked element or extension UI). */
+  function maskEvent(ev: RrwebEvent): boolean {
+    const d = ev.data as (Change & { href?: string; node?: SNode }) | null
+    if (!d) return true
     let n = 0
     if (ev.type === 4 && d.href) d.href = maskUrl(d.href).url // meta: the page URL, query values masked
     else if (ev.type === 2) n = walk(d.node)
-    else if (ev.type === 3 && d.source === 0) {
-      if (d.adds) for (const a of d.adds) n += walk(a.node)
-      if (d.attributes) for (const m of d.attributes) fix(m.attributes, el(m.id), true)
+    else if (ev.type === 3) {
+      // in order: rrweb adds a parent before its children
+      if (d.source === 0 && d.adds)
+        d.adds = d.adds.filter((a) => {
+          if (cut.under(a)) return false
+          n += walk(a.node)
+          return true
+        })
+      if (!cut.keep(d)) return false
+      if (d.source === 0 && d.attributes) for (const m of d.attributes) fix(m.attributes, el(m.id), true)
     }
     check.seen(ev.type, n, d.source)
+    return true
   }
   const limit = createLimit((attributes) => {
     try {
@@ -156,8 +233,7 @@ export function start(api: ReplayApi, loadInspect?: () => Promise<InspectStart>)
     const d = ev.data as { adds?: unknown[]; texts?: unknown[]; attributes?: unknown[] } | null
     if (!ready) {
       if (inl) inl.n = 0
-      maskEvent(ev)
-      if (!limit.pass(ev)) return
+      if (!maskEvent(ev) || !limit.pass(ev)) return
     }
     buf.push(ev)
     // a full snapshot (inlined images included), a console line (≤ 2 KB) or a request: as it will be sent
