@@ -153,13 +153,16 @@ can carry out the withdrawal. The choice is kept for 6 months.
 ## Masking
 
 - Password, card, one-time-code, PIN, secret- or token-named and hidden fields are never captured at any level: no
-  value, no length, no keystroke timing. Replay shows a fixed `********`. Email and phone fields are kept out the same
-  way at every level but `off`, where they record as typed like any other field.
+  value, no length, no keystroke timing. Replay shows a fixed `********`. A `tel` field counts as a code box unless
+  something says it's a phone (autocomplete `tel`, or phone, mobile or tel in its name or id), and so does a field
+  named for an email or phone and a code, PIN or verification (`email_code`). Email and phone fields are kept out the
+  same way at every level but `off`, where they record as typed like any other field.
 - What people type in a `contenteditable` editor (or a `designMode` document) is masked like an input: at every level
   but `off`.
-- Card numbers, IBANs, SSNs, JWTs, API keys and long tokens are scrubbed from all text, attributes and URLs before
-  they leave the browser; emails and phone numbers too, except in a replay's page text and typed values at `off`
-  (the page as people see it).
+- Card numbers (and card-shaped digit groups: a card half typed), IBANs, SSNs, JWTs, API keys and long tokens are
+  scrubbed from all text, attributes and URLs before they leave the browser; emails and phone numbers too, except at
+  `off` in a replay's page text, text-like attributes (`title`, `alt`, `placeholder`, `aria-*`, `data-*`) and typed
+  values: the page as people see it. Link targets (`mailto:`, `tel:`) and image URLs keep the full scrub.
 - Levels: `off` (nothing hidden but the secrets, patterns and marked elements above and below), `inputs` (input values
   hidden, page text readable, as PostHog does), `controls` (all text hidden except buttons, links and labels), `text`
   (all text and images hidden). Without a `mask` option the site's masking setting in IonBlink decides (`off` for a new

@@ -445,7 +445,8 @@ describe('replay records no secret', () => {
     document.body.insertAdjacentHTML(
       'beforeend',
       '<div data-ib-mask><input id="m" value="Mm1maskedv"></div><div class="ph-no-capture"><input id="b" value="Bb1blockedv"></div>' +
-        '<form><input type="hidden" name="authenticity_token" value="Zx81kQhiddenv4lue"></form>',
+        '<form><input type="hidden" name="authenticity_token" value="Zx81kQhiddenv4lue"></form>' +
+        '<input type="tel" id="cvc" placeholder="CVC"><input id="note" name="note">',
     )
     const { events, h } = recordWith('off')
     const typeInto = (sel: string, v: string) => {
@@ -459,9 +460,14 @@ describe('replay records no secret', () => {
     typeInto('[name=email]', 'janet.roe@example.org')
     typeInto('#m', 'Mm2maskedtyped')
     typeInto('#b', 'Bb2blockedtyped')
+    // a number-pad code box and a card typed into a plain field, half done
+    typeInto('#cvc', '7391')
+    typeInto('#note', '5555 5555 5555 444')
     await new Promise((r) => setTimeout(r, 50))
     h.stop()
     const json = JSON.stringify(events)
+    expect(json).not.toContain('"7391"')
+    expect(json).not.toContain('5555 5555')
     expect(json).toContain('Janet')
     expect(json).toContain('1 Main St')
     // email and phone fields are recorded as typed at off, like any other field

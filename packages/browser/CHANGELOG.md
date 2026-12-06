@@ -5,13 +5,18 @@
 Replays at masking level `off` (every site's default) show the page as people see it and what they type (owner,
 2026-12-05: "make sure no masking is happening"):
 
-- Page text, attributes and typed values keep emails and phone numbers. A site's own `hello@…` link in the footer and
-  its SMS number were starred on every page of every site at `off`.
-- Email and phone fields record as typed at `off`, like any other field; they were a fixed `********`.
+- Page text, text-like attributes (`title`, `alt`, `placeholder`, `aria-*`, `data-*`) and typed values keep emails and
+  phone numbers. A site's own `hello@…` link text in the footer and its SMS number were starred on every page of every
+  site at `off`. Link targets (`mailto:`, `tel:`) and image URLs keep the full scrub.
+- Email and phone fields record as typed at `off`, like any other field; they were a fixed `********`. A `tel` field
+  with no sign of a phone (autocomplete `tel`, phone/mobile/tel in its name or id) stays a code box at every level:
+  sites give CVC, code and PIN boxes `type=tel` for the number pad. So does a field named for an email or phone and a
+  code, PIN or verification (`email_code`, `phoneVerificationCode`).
 - Still kept out at every level: password, card, one-time-code, PIN, secret- or token-named and hidden fields, and
-  card numbers, IBANs, SSNs, JWTs, API keys and long tokens in any text. Other levels (`inputs`, `controls`, `text`),
+  card numbers (and, at `off`, card-shaped digit groups: a card half typed), IBANs, SSNs, JWTs, API keys and long
+  tokens in any text. A number written with a leading `+` is a phone, never a card. Other levels (`inputs`, `controls`, `text`),
   autocapture, console/network capture and event props are unchanged.
-- Extras chunk 8.91 -> 8.95 KB brotli (budget 8.96 KB), replay chunk 24.95 -> 24.96 KB (budget 24.97 KB).
+- Extras chunk 8.91 -> 9.08 KB brotli (budget 9.09 KB), replay chunk 24.95 -> 25.14 KB (budget 25.15 KB), npm initial 11.56 KB (budget 11.57 KB).
 
 ## 0.1.16 - 2026-12-04
 

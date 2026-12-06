@@ -14,12 +14,19 @@ const named = (ts: string[]): string => ts.map((t) => `input[name*=${t} i],input
 
 /** Fields never captured at any level: passwords, one-time codes, card numbers, other secrets and hidden fields. No
  *  value, no length, no key timing (rrweb `ignoreSelector`). `data-rr-is-password`: rrweb's mark on a password field a
- *  "show password" toggle turned into text. */
+ *  "show password" toggle turned into text. A `tel` field is a phone only with a sign of one (autocomplete `tel…`, a
+ *  name or id with phone, mobile or tel): sites give CVC, code and PIN boxes `type=tel` for the number pad. A field
+ *  named for an email or phone and a code, PIN or verification (`email_code`, `phoneVerificationCode`) is a code. */
 export const SECRET =
   'input[type=password],input[data-rr-is-password],input[type=hidden],' +
+  'input[type=tel]:not([autocomplete*=tel i]):not([name*=phone i]):not([id*=phone i]):not([name*=mobile i]):not([id*=mobile i]):not([name*=tel i]):not([id*=tel i]),' +
   '[autocomplete^=cc-],[autocomplete=one-time-code],[autocomplete=current-password],[autocomplete=new-password],' +
   'input[name=pin i],input[id=pin i],textarea[name=pin i],' +
-  named(SECRET_TOKENS)
+  named(SECRET_TOKENS) +
+  ',' +
+  ['email', 'phone']
+    .map((c) => ['code', 'pin', 'verif'].map((k) => `input[name*=${c} i][name*=${k} i],input[id*=${c} i][id*=${k} i],textarea[name*=${c} i][name*=${k} i]`).join(','))
+    .join(',')
 
 /** Secrets, plus email and phone fields: what autocapture and every level but `off` keep out. At `off` a replay records
  *  what people type in email and phone fields, as it records the page's own text. */
@@ -27,6 +34,8 @@ export const SENSITIVE = SECRET + ',input[type=email],input[type=tel],[autocompl
 
 const SECRET_RE = /pass|pwd|card|cc-?num|cvc|cvv|iban|ssn|otp|secret|token|^pin$/i
 const CONTACT_RE = /email|phone/i
+const CODE_RE = /code|pin|verif/i
+const PHONE_RE = /phone|mobile|tel/i
 
 /** Interactive controls whose labels stay readable at level `controls`. */
 export const CONTROLS =
@@ -91,10 +100,12 @@ export function looksSensitive(el: Element, contacts = true): boolean {
   const ac = attr(el, 'autocomplete')
   const named = (n: string): boolean => {
     const v = attr(el, n)
-    return (SECRET_RE.test(v) || (contacts && CONTACT_RE.test(v))) && (tag === 'input' || n === 'name')
+    return (SECRET_RE.test(v) || (CONTACT_RE.test(v) && (contacts || CODE_RE.test(v)))) && (tag === 'input' || n === 'name')
   }
+  const phone = ac.indexOf('tel') >= 0 || PHONE_RE.test(attr(el, 'name')) || PHONE_RE.test(attr(el, 'id'))
   return (
-    (tag === 'input' && (type === 'password' || type === 'hidden' || (contacts && (type === 'email' || type === 'tel')) || el.hasAttribute('data-rr-is-password'))) ||
+    (tag === 'input' &&
+      (type === 'password' || type === 'hidden' || (type === 'tel' && (contacts || !phone)) || (contacts && type === 'email') || el.hasAttribute('data-rr-is-password'))) ||
     ac.indexOf('cc-') === 0 ||
     ['one-time-code', 'current-password', 'new-password'].indexOf(ac) >= 0 ||
     (contacts && (ac === 'email' || ac === 'tel')) ||

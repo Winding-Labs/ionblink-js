@@ -33,11 +33,13 @@ function luhn(d: string): boolean {
 }
 
 /** Card numbers (13-19 digits passing Luhn), and with `phones` phone numbers (9-15 digits with separators or a
- *  leading +). */
+ *  leading +). Without `phones`, a number written with a leading + is a phone, never a card, and a run grouped like a
+ *  card (4 digits, 4 more, then more: a card number half typed) is still starred. */
 function digitRun(m: string, phones: boolean): string {
   const d = m.replace(/\D/g, '')
-  if (d.length >= 13 && d.length <= 19 && luhn(d)) return stars(m)
+  if (d.length >= 13 && d.length <= 19 && luhn(d) && (phones || m.charAt(0) !== '+')) return stars(m)
   if (phones && d.length >= 9 && d.length <= 15 && /^\+|[\s().-]/.test(m) && !/^\d{4}-\d{2}-\d{2}/.test(m)) return stars(m)
+  if (!phones && d.length >= 9 && /^\d{4}[ -]\d{4}(\d\d)?[ -]\d/.test(m)) return stars(m)
   return m
 }
 

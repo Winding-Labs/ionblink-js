@@ -4,7 +4,11 @@
 export const SENSITIVE_CASES: [string, boolean, boolean][] = [
   ['<input type="password">', true, true],
   ['<input type="EMAIL">', true, false],
-  ['<input type="tel">', true, false],
+  ['<input type="tel">', true, true],
+  ['<input type="tel" placeholder="CVC" maxlength="4">', true, true],
+  ['<input type="tel" autocomplete="tel-national">', true, false],
+  ['<input type="tel" name="mobile">', true, false],
+  ['<input type="TEL" id="PhoneNumber">', true, false],
   ['<input type="hidden">', true, true],
   ['<input type="text" data-rr-is-password="true">', true, true],
   ['<input type="text">', false, false],
@@ -28,4 +32,9 @@ export const SENSITIVE_CASES: [string, boolean, boolean][] = [
   ['<input autocomplete="email">', true, false],
   ['<input id="phone_number">', true, false],
   ['<textarea name="phone"></textarea>', true, false],
+  ['<input name="email_code">', true, true],
+  ['<input id="phoneVerificationCode">', true, true],
+  ['<input name="phone_pin">', true, true],
+  ['<textarea name="email_verify_code"></textarea>', true, true],
+  ['<textarea id="phone_code"></textarea>', false, false],
 ]
