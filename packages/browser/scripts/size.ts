@@ -86,6 +86,10 @@
 // 0.1.18 (2026-12-05): core 11.03 -> 11.08 KB and npm initial 11.59 -> 11.66 KB (~+45 bytes): a full load's `$page`
 // carries the browser's navigation type (`nav_type`), so a Back press or a reload no longer reads as the site redirecting;
 // read inside a try (a page's own getEntriesByType that throws mustn't stop the SDK's boot).
+// 0.1.19 (2026-12-05): replay 25.20 -> 25.86 KB (~+680 bytes): browser extensions' UI stays out of replays (Readwise's
+// highlighter was 66% of stored replay bytes): the hosts IonBlink's replays showed are blocked by name, others lose their
+// shadow root by its first sheet (an extension's file, or the `:host > * { all: initial }` reset on a custom element the page
+// didn't define), and nothing added later into a blocked shadow root, nor an extension's adopted sheets, is sent.
 import { build } from 'esbuild'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -144,7 +148,7 @@ const core = (): string =>
 const rows: [string, number, number, number][] = [
   ['core (dist/v1.js, hashes zeroed)', br(core()), gz(core()), 11.08 * 1024],
   [`extras chunk (dist/${xf})`, br(file(xf)), gz(file(xf)), 9.20 * 1024],
-  [`replay chunk (dist/${rf})`, br(file(rf)), gz(file(rf)), 25.25 * 1024],
+  [`replay chunk (dist/${rf})`, br(file(rf)), gz(file(rf)), 25.88 * 1024],
   [`inspector chunk (dist/${inf})`, br(file(inf)), gz(file(inf)), 4 * 1024],
   ['snippet (dist/snippet.min.js)', br(file('snippet.min.js')), gz(file('snippet.min.js')), 0.3 * 1024],
   ['npm initial (consumer bundle)', npmInitial, npmInitialGz, Math.round(11.66 * 1024)], // 11.66 (2026-12-05, 0.1.18): a full load's $page says its navigation type, read inside a try; 11.59 (2026-12-05, 0.1.17): code boxes typed `tel` and card-shaped digit groups stay secret at masking off; // 11.00 -> 11.10 for headers() (verified identities, 2026-12-01); 11.12: 0.1.9 offline queue for big chunks; 11.14: the two-digit patch version (0.1.10); 11.17 (2026-12-03): a fresh cached config that records everyone loads the replay chunk alongside the extras chunk (11,386 -> 11,428; the CDN core takes the same +34 within its budget); 11.23: beacons wait to be confirmed (2026-12-02); 11.19: passive events dropped once the session ended (2026-12-02, 11,386 -> ~11,441)

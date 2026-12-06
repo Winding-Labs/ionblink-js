@@ -14,6 +14,9 @@
 //      tag, a masked shadow host, data-* inside a mask, a cross-origin iframe's URL.
 //   F. a site with console and network capture on: the inspector chunk loads (with SRI), console lines and fetch/XHR
 //      requests join the replay lane as plugin events, masked, and the SDK's own requests stay out.
+//   G. browser extensions' UI beside a site's own web component, at 1440 and 390 px (a phone, tapped): the replay keeps
+//      the site's text, component and clicks, and holds no byte of the extensions' (a named host an empty box, the
+//      others without their shadow roots); its size is printed beside the same page without the extensions.
 
 import { existsSync } from 'node:fs'
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core'
@@ -301,6 +304,57 @@ async function scenarioF(b: Browser): Promise<void> {
   check('F: the SDK raised no error into the page', own.length === 0, own)
 }
 
+async function scenarioG(b: Browser): Promise<void> {
+  type SN = { id: number; tagName?: string; isShadow?: boolean; attributes?: Record<string, unknown>; childNodes?: SN[] }
+  type Rr = { type: number; data: { source?: number; type?: number; id?: number; node?: SN; adds?: { parentId: number; node: SN }[] } }
+  const flat = (n: SN | undefined, out: SN[] = []): SN[] => {
+    if (n) out.push(n), (n.childNodes || []).forEach((c) => flat(c, out))
+    return out
+  }
+  const kb = (n: number) => (n / 1024).toFixed(1) + ' KB'
+  for (const [w, h, phone] of [[1440, 900, false], [390, 844, true]] as const) {
+    const run = async (ext: boolean) => {
+      const key = `ib_pk_demo_ext_${w}${ext ? '' : '_base'}`
+      const ctx = await b.newContext({ viewport: { width: w, height: h }, isMobile: phone, hasTouch: phone, deviceScaleFactor: phone ? 3 : 1, locale: 'en-US', timezoneId: 'America/New_York' })
+      const page = await ctx.newPage()
+      const errors: string[] = []
+      page.on('pageerror', (e) => errors.push(e.message))
+      await page.goto(base + `/extension.html?key=${key}${ext ? '' : '&noext=1'}`)
+      await waitFor(page, 'window.ionblink && window.ionblink.state && window.ionblink.state().replay.on === true')
+      await page.evaluate('addExtensions()')
+      await sleep(300)
+      for (const sel of ['#buy', '#pick']) await (phone ? page.tap(sel) : page.click(sel)) // #pick is in the component's shadow root
+      await sleep(300)
+      await page.evaluate('ionblink.flush()')
+      await page.goto('about:blank')
+      await sleep(500)
+      await ctx.close()
+      const rs = byKey(key).filter((r) => r.lane === 'replay')
+      const evs = rs.flatMap((r) => r.body.replay as Rr[])
+      const nodes = evs.flatMap((e) => (e.type === 2 ? flat(e.data.node) : e.type === 3 && e.data.source === 0 ? (e.data.adds || []).flatMap((a) => flat(a.node)) : []))
+      const snap = evs.find((e) => e.type === 2)
+      // what went into each host's shadow root: its snapshot children and later adds marked isShadow
+      const shadowOf = (id: number) =>
+        nodes.filter((n) => n.id === id).flatMap((n) => (n.childNodes || []).filter((c) => c.isShadow)).length +
+        evs.flatMap((e) => (e.type === 3 && e.data.source === 0 ? e.data.adds || [] : [])).filter((a) => a.parentId === id && a.node.isShadow).length
+      return { evs, nodes, shadowOf, json: JSON.stringify(evs), sent: rs.reduce((n, r) => n + r.bytes, 0), snap: snap ? JSON.stringify(snap).length : 0, errors }
+    }
+    const base0 = await run(false)
+    const r = await run(true)
+    const idOf = (id: string) => r.nodes.find((n) => n.attributes && n.attributes.id === id)?.id
+    const clicked = (id: string) => r.evs.some((e) => e.type === 3 && e.data.source === 2 && e.data.type === 2 && e.data.id === idOf(id))
+    const text = ['Pricing', 'SITEPLAN', 'SITEBOUGHT', 'SITECHOSEN'].filter((t) => !r.json.includes(t))
+    check(`G ${w}px: the site's text, its web component (shadow root) and both clicks are in the replay`, !text.length && clicked('buy') && clicked('pick'), { missing: text, buy: clicked('buy'), pick: clicked('pick') })
+    const ext = ['EXTPNGMARK', 'EXTTEXT', 'ext-r1', 'chrome-extension'].filter((t) => r.json.includes(t))
+    check(`G ${w}px: no byte of the extensions' UI (images, text, CSS)`, !ext.length, ext)
+    const hosts = ['readwise-tooltip-container', 'x-fake-highlighter', 'x-late-notes', 'coupon-bar-root'].map((t) => r.nodes.find((n) => n.tagName === t || (n.attributes && n.attributes.class === t)))
+    const seen = hosts.map((n) => (n ? `${n.tagName}${n.attributes!.rr_width ? ` box ${n.attributes!.rr_width}x${n.attributes!.rr_height}` : ''}, ${r.shadowOf(n.id)} in its shadow root` : 'missing'))
+    check(`G ${w}px: Readwise is an empty box; every extension's host is there with nothing in its shadow root`, !!hosts[0] && hosts[0].attributes!.rr_width !== undefined && hosts.every((n) => n && r.shadowOf(n.id) === 0), seen)
+    results.push(`     G ${w}px: replay ${kb(r.sent)} as sent (${kb(r.json.length)} JSON, full snapshot ${kb(r.snap)}); without the extensions ${kb(base0.sent)} (${kb(base0.json.length)} JSON, full snapshot ${kb(base0.snap)}); hosts: ${seen.join('; ')}`)
+    check(`G ${w}px: the SDK raised no error into the page`, r.errors.length === 0 && base0.errors.length === 0, [...r.errors, ...base0.errors])
+  }
+}
+
 async function selectorParity(b: Browser): Promise<void> {
   // the SENSITIVE and SECRET selectors (real engine) against the expected table the unit test checks the no-selector
   // rule with
@@ -333,6 +387,7 @@ try {
   const before = srv.scripts.some((s) => /\/i-\w+\.js$/.test(s))
   check('A-E: no site with capture off fetched the inspector chunk', !before, srv.scripts)
   await scenarioF(browser)
+  await scenarioG(browser)
   await selectorParity(browser)
   const sdk = srv.scripts.filter((s) => s.startsWith('/sdk/'))
   check('CDN: core, extras and replay chunks were fetched', sdk.includes('/sdk/v1.js') && sdk.some((s) => /\/x-\w+\.js$/.test(s)) && sdk.some((s) => /\/r-\w+\.js$/.test(s)), [...new Set(sdk)])

@@ -1,5 +1,30 @@
 # Changelog: ionblink-js
 
+## 0.1.19 - 2026-12-05
+
+Replays leave out the UI browser extensions put into pages. It is the visitor's tool, not the site, and it was most of
+what IonBlink stored: Readwise's highlighter (`<readwise-tooltip-container>`: 8 inline PNGs, fonts and 315 KB of CSS in
+its shadow root, recorded again in every full snapshot) was 66.5% of stored replay bytes in a 42-session production
+sample, and one session went 12.6 MB -> 0.30 MB without it.
+
+- Blocked by name, before rrweb reads them: Readwise, Grammarly (`grammarly-desktop-integration`), TopCashback
+  (`#tcb-extension-us-wrapper`) and Gigabrain (`#gigabrain-shadow-global`), the extensions IonBlink's own replays held.
+  Each is an empty box of the same size, as a blocked element is.
+- Found by what they load: a shadow host whose root links a file from an extension (`chrome-extension://`,
+  `moz-extension://`, `safari-web-extension://`) or whose first sheet's first rule points at one, or whose first rule
+  is the reset an extension puts between the page's CSS and its own, `:host > * { all: initial }`, on a custom element
+  the page never defined (content scripts can't define custom elements; a site's components are defined, and a site's
+  widget on a `<div>` needs more than the reset). Its shadow root is left out; the element and its light DOM stay. A site's own web component can't load an extension's file, so it is
+  recorded as before. At most 3 elements and one rule (never an `@media` body) are read per shadow host.
+- Nothing added later into a blocked shadow root is sent: rrweb leaves a blocked host's shadow root out of a snapshot
+  but recorded nodes added straight into it afterwards (Readwise adds its stylesheet after its host). This holds for a
+  site's own `data-ib-block` shadow host too, while it is blocked; an element the site blocks only for a while (a lazy
+  image's `data:` placeholder) records as before once it isn't. An extension's adopted (constructable) style sheets,
+  sent again with every full snapshot, are dropped too.
+- In headless Chrome, a page with four such extensions (8 inline PNGs and 40 KB of rules each) sent 671.5 KB of replay
+  with 0.1.18 and sends 2.1 KB, against 1.9 KB for the page without them, at 1440 px and at 390 px.
+- Replay chunk +~680 bytes (25.86 KB brotli).
+
 ## 0.1.18 - 2026-12-05
 
 - A full page load's `$page` (`nav: 'load'`) carries `nav_type`, the browser's own navigation type

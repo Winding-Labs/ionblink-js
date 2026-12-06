@@ -64,13 +64,54 @@ export const NO_CAPTURE = '[data-ib-no-capture],.ib-no-capture,[data-ib-block],.
  *  file inputs in BLOCKED hold no text. */
 const HIDDEN = MASKED + ',' + NO_CAPTURE + ',[data-testid=ph-no-capture]'
 
-/** Always blocked in replay: marked elements (ours and PostHog's), file inputs, and upload previews (`blob:` and
- *  `data:` images). */
+/** Hosts that browser extensions put into every page, seen in IonBlink's own replays: Readwise's highlighter (8 inline
+ *  PNGs, fonts and 315 KB of CSS in its shadow root, in every full snapshot: 66% of stored replay bytes on 2026-12-05),
+ *  Grammarly, TopCashback and Gigabrain. They are the visitor's tools, not the site. extensionUi finds others. */
+export const EXTENSION_UI = 'readwise-tooltip-container,grammarly-desktop-integration,#tcb-extension-us-wrapper,#gigabrain-shadow-global'
+
+/** Always blocked in replay: marked elements (ours and PostHog's), file inputs, upload previews (`blob:` and `data:`
+ *  images) and browser extensions' UI. */
 export const BLOCKED =
   '[data-ib-block],.ib-block,.ph-no-capture,[data-testid=ph-no-capture],input[type=file],' +
   'img[src^="blob:"],img[src^="data:"],img[srcset*="blob:"],img[srcset*="data:"],source[srcset*="blob:"],source[srcset*="data:"],' +
-  'video[src^="blob:"],image[href^="data:"],image[href^="blob:"]'
+  'video[src^="blob:"],image[href^="data:"],image[href^="blob:"],' +
+  EXTENSION_UI
 
+/** A URL inside a browser extension's package. */
+const EXT_URL = /(chrome|moz|safari-web)-extension:\/\//
+
+/** Whether a shadow host is a browser extension's UI that EXTENSION_UI doesn't name. Its open shadow root either
+ *  - loads a file from an extension (`chrome-extension://`, `moz-extension://`, `safari-web-extension://`): a `<link>`
+ *    among its first elements, or its first sheet's first rule (an `@import`, an `@font-face`, a style rule's `url()`).
+ *    A site's own component can't: a visitor without that extension would see it broken. Or
+ *  - opens its first sheet with `:host > * { all: initial }`, the reset an extension puts between the page's CSS and its
+ *    own UI, on a custom element (a hyphenated tag) the page never defined. A content script can't define custom
+ *    elements, and a site's components are defined; a site's widget on a `<div>` that shuts the page's CSS out the
+ *    same way is recorded too.
+ *  Reads at most 3 elements, one sheet and one rule (never an `@media` or `@layer`'s whole body), so a page full of
+ *  components costs nothing to check. */
+export function extensionUi(el: Element | null): boolean {
+  const r = el && el.shadowRoot
+  if (!r) return false
+  try {
+    // a <link> not loaded yet isn't in styleSheets
+    for (let k = r.firstElementChild, i = 0; k && i < 3; k = k.nextElementSibling, i++)
+      if (k.tagName === 'LINK' && EXT_URL.test(k.getAttribute('href') || '')) return true
+    // the root's first <style> or <link> sheet (happy-dom has no ShadowRoot.styleSheets), else its first adopted one
+    const st = r.styleSheets ? null : (r.querySelector('style') as HTMLStyleElement | null)
+    const s = (r.styleSheets ? r.styleSheets[0] : st && st.sheet) || (r.adoptedStyleSheets && r.adoptedStyleSheets[0])
+    if (!s) return false
+    if (s.href) return EXT_URL.test(s.href)
+    const rule = s.cssRules[0] as CSSStyleRule | undefined
+    // a style rule's selector and its own declarations (not its nested rules), an @import or an @font-face
+    const t = !rule ? '' : rule.type === 1 ? rule.selectorText + '{' + rule.style.cssText : rule.type === 3 || rule.type === 5 ? rule.cssText : ''
+    if (EXT_URL.test(t)) return true
+    const name = el!.localName
+    return name.indexOf('-') > 0 && t.slice(0, 40).replace(/\s+/g, '').indexOf(':host>*{all:initial') === 0 && !customElements.get(name)
+  } catch (e) {
+    return false // a sheet the page can't read, or no custom elements: not shown to be an extension's
+  }
+}
 
 /** Also blocked at level `text`: every image and video. */
 const BLOCKED_TEXT = ',img,picture,video,image'

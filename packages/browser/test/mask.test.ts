@@ -1,6 +1,6 @@
 // Masking never leaks a password, an email or a card number: not in autocapture, not in replay, not even a length.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { INLINE, inliner, isSensitive, labelFor, looksSensitive, inputFn, maskAttrsFn, maskTextFn, publicPaths, replayOptions, SECRET, SENSITIVE, textFor } from '../src/mask'
+import { BLOCKED, extensionUi, INLINE, inliner, isSensitive, labelFor, looksSensitive, inputFn, maskAttrsFn, maskTextFn, publicPaths, replayOptions, SECRET, SENSITIVE, textFor } from '../src/mask'
 import { SENSITIVE_CASES } from './cases'
 import { createAuto } from '../src/auto'
 import { start as startReplay } from '../src/replay'
@@ -271,6 +271,53 @@ describe('sensitive fields', () => {
     expect(big).not.toContain('AAAA')
     const small = `@font-face{font-family:x;src:${font}}`
     expect(css(small)).toBe(small)
+  })
+
+  test("browser extensions' UI is blocked; a site's own web components are not", () => {
+    /** A shadow host with `css` as its root's <style> (or as an adopted sheet), in the page. */
+    const host = (tag: string, css: string, adopted = false): Element => {
+      const h = document.createElement(tag)
+      document.body.appendChild(h)
+      const r = h.attachShadow({ mode: 'open' })
+      if (adopted) {
+        const s = new CSSStyleSheet()
+        s.replaceSync(css)
+        r.adoptedStyleSheets = [s]
+      } else r.innerHTML = `<style>${css}</style>`
+      r.innerHTML += '<div class="ui">UI</div>'
+      return h
+    }
+    // Readwise's highlighter, by name: rrweb blocks it before it reads its 315 KB of CSS
+    expect(host('readwise-tooltip-container', '.r{}').matches(BLOCKED)).toBe(true)
+    expect(document.createElement('grammarly-desktop-integration').matches(BLOCKED)).toBe(true)
+    // others: the reset that shuts the page's CSS out, first; or a file of the extension's own
+    expect(extensionUi(host('x-highlighter', ':host > * { all: initial } :host > style { display: none } .tip { color: red }'))).toBe(true)
+    expect(extensionUi(host('div', '.tip { background: url(chrome-extension://abcdef/i.png) }'))).toBe(true)
+    expect(extensionUi(host('x-coupons', '@font-face { font-family: x; src: url(chrome-extension://abcdef/f.woff2) } .a { color: red }'))).toBe(true)
+    expect(extensionUi(host('x-notes', ':host > * { all: initial }', true))).toBe(true)
+    // a <link> to its own file, before it has loaded
+    const ln = document.createElement('x-reader')
+    document.body.appendChild(ln)
+    ln.attachShadow({ mode: 'open' }).innerHTML = '<link rel="preload" as="style" href="moz-extension://abc/ui.css"><div>UI</div>'
+    expect(extensionUi(ln)).toBe(true)
+    // a site's own components: their styles, nothing of an extension's
+    const site = [
+      host('my-widget', ':host { display: block } .title { font-weight: 600 }'),
+      host('stories-dot', ':host { display: inline-block; position: relative; width: var(--size, 48px) }'),
+      host('my-card', ':host { display: block }', true),
+      host('my-embed', ':host { all: initial; display: block }'), // a widget resetting only its host
+      host('my-list', '.row { color: red } :host > * { all: initial }'), // the reset, but not first
+      host('my-empty', ''),
+      host('div', ':host>*{all:initial}.tip{color:red}'), // a site's embed on a <div>: the reset alone isn't enough
+      host('my-media', '@media (min-width: 1px) { :host > * { all: initial } }'), // a grouping rule's body isn't read
+    ]
+    // a component the page defined that shuts the page's CSS out the same way (an embedded widget): still the site's
+    customElements.define('site-chat', class extends HTMLElement {})
+    site.push(host('site-chat', ':host > * { all: initial } .msg { color: red }'))
+    for (const el of site) expect([el.tagName, extensionUi(el)]).toEqual([el.tagName, false])
+    for (const el of site) expect(el.matches(BLOCKED)).toBe(false)
+    expect(extensionUi(document.createElement('my-plain'))).toBe(false) // no shadow root
+    expect(extensionUi(null)).toBe(false)
   })
 
   test('autocapture labels follow the level: hidden off controls at controls', () => {
