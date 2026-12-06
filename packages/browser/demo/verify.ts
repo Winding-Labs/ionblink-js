@@ -302,21 +302,24 @@ async function scenarioF(b: Browser): Promise<void> {
 }
 
 async function selectorParity(b: Browser): Promise<void> {
-  // the SENSITIVE selector (real engine) against the expected table the unit test checks the no-selector rule with
+  // the SENSITIVE and SECRET selectors (real engine) against the expected table the unit test checks the no-selector
+  // rule with
   const { ctx, page } = await newPage(b, 'UTC')
   await page.goto(base + '/tag.html')
-  const sel = (await import('../src/mask')).SENSITIVE
-  const got = (await page.evaluate(
-    ([cases, s]) =>
-      (cases as [string, boolean][]).map(([html]) => {
-        const d = document.createElement('div')
-        d.innerHTML = html
-        return d.firstElementChild!.matches(s as string)
-      }),
-    [SENSITIVE_CASES, sel] as const,
-  )) as boolean[]
-  const bad = SENSITIVE_CASES.filter(([, want], i) => got[i] !== want).map(([h]) => h)
-  check('SENSITIVE selector in Chrome matches the shared table (same as the no-selector rule)', bad.length === 0, bad)
+  const { SENSITIVE, SECRET } = await import('../src/mask')
+  for (const [name, sel, col] of [['SENSITIVE', SENSITIVE, 1], ['SECRET', SECRET, 2]] as const) {
+    const got = (await page.evaluate(
+      ([cases, s]) =>
+        (cases as [string, boolean, boolean][]).map(([html]) => {
+          const d = document.createElement('div')
+          d.innerHTML = html
+          return d.firstElementChild!.matches(s as string)
+        }),
+      [SENSITIVE_CASES, sel] as const,
+    )) as boolean[]
+    const bad = SENSITIVE_CASES.filter((c, i) => got[i] !== c[col]).map(([h]) => h)
+    check(`${name} selector in Chrome matches the shared table (same as the no-selector rule)`, bad.length === 0, bad)
+  }
   await ctx.close()
 }
 

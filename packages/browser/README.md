@@ -152,20 +152,26 @@ can carry out the withdrawal. The choice is kept for 6 months.
 
 ## Masking
 
-- Password, email, phone, card, one-time-code and hidden fields are never captured at any level: no value, no
-  length, no keystroke timing. Replay shows a fixed `********`.
+- Password, card, one-time-code, PIN, secret- or token-named and hidden fields are never captured at any level: no
+  value, no length, no keystroke timing. Replay shows a fixed `********`. A `tel` field counts as a code box unless
+  something says it's a phone (autocomplete `tel`, or phone, mobile or tel in its name or id), and so does a field
+  named for an email or phone and a code or PIN, a phone and a verification, or a `tel` field named for a code (`email_code`, `mobile_code`). Email and phone fields are kept out the
+  same way at every level but `off`, where they record as typed like any other field.
 - What people type in a `contenteditable` editor (or a `designMode` document) is masked like an input: at every level
   but `off`.
-- Emails, card numbers, phone numbers, IBANs, SSNs, JWTs, API keys and long tokens are scrubbed from all text,
-  attributes and URLs before they leave the browser.
-- Levels: `off` (nothing hidden but the fields, patterns and marked elements above and below), `inputs` (input values
+- Card numbers (and card-shaped digit groups: a card half typed), IBANs, SSNs, JWTs, API keys and long tokens are
+  scrubbed from all text, attributes and URLs before they leave the browser; emails and phone numbers too, except at
+  `off` in a replay's page text, text-like attributes (`title`, `alt`, `placeholder`, `aria-*`, `data-*`) and typed
+  values: the page as people see it. Link targets (`mailto:`, `tel:`) and image URLs keep the full scrub.
+- Levels: `off` (nothing hidden but the secrets, patterns and marked elements above and below), `inputs` (input values
   hidden, page text readable, as PostHog does), `controls` (all text hidden except buttons, links and labels), `text`
   (all text and images hidden). Without a `mask` option the site's masking setting in IonBlink decides (`off` for a new
   site), and `inputs` until it is known; a page's `mask` option is a floor the site's setting can only raise.
 - Markup: `data-ib-mask` (or class `ib-mask`) masks an element's text and attributes, its open shadow root
   included; `data-ib-unmask` keeps a control's label at `controls`; `data-ib-block` (or `ib-block`) replaces an
   element with a placeholder in replay and stops autocapture inside it; `data-ib-no-capture` stops autocapture only;
-  `data-ib-name="checkout"` names a target.
+  `data-ib-name="checkout"` names a target. A masked or blocked element's words also stay out of the click text of
+  anything around it (a tap on a row holding a hidden reply sends the row's other words).
 - PostHog's markers work too, so a page moving from PostHog keeps hiding what it hid: class `ph-no-capture` (and
   `data-testid="ph-no-capture"`, React Native Web's `testID`) blocks like `data-ib-block`; `data-ph-mask`, class
   `ph-mask` and class `ph-sensitive` mask like `data-ib-mask`.

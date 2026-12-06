@@ -1,5 +1,28 @@
 # Changelog: ionblink-js
 
+## 0.1.17 - 2026-12-05
+
+Replays at masking level `off` (every site's default) show the page as people see it and what they type (owner,
+2026-12-05: "make sure no masking is happening"):
+
+- Page text, text-like attributes (`title`, `alt`, `placeholder`, `aria-*`, `data-*`) and typed values keep emails and
+  phone numbers. A site's own `hello@…` link text in the footer and its SMS number were starred on every page of every
+  site at `off`. Link targets (`mailto:`, `tel:`) and image URLs keep the full scrub.
+- Email and phone fields record as typed at `off`, like any other field; they were a fixed `********`. A `tel` field
+  with no sign of a phone (autocomplete `tel`, phone/mobile/tel in its name or id) stays a code box at every level:
+  sites give CVC, code and PIN boxes `type=tel` for the number pad. So does a field named for an email or phone and a
+  code or PIN (a phone also a verification), and a `tel` field named for a code (`email_code`, `phoneVerificationCode`,
+  `mobile_code`). A card's digit groups never start with 0, so national phone numbers stay.
+- A click's text and a field's label leave out the words of any masked or blocked element inside the clicked one
+  (`data-ib-mask`, `data-ib-block`, PostHog's markers), at every level: a tap on an inbox row whose reply is blocked
+  sent the reply's first words in `$click`. With page-wide masks gone, a single marked element is how a site hides one
+  thing, so it has to hold in click text too.
+- Still kept out at every level: password, card, one-time-code, PIN, secret- or token-named and hidden fields, and
+  card numbers (and, at `off`, card-shaped digit groups: a card half typed), IBANs, SSNs, JWTs, API keys and long
+  tokens in any text. A number written with a leading `+` is a phone, never a card. Other levels (`inputs`, `controls`, `text`),
+  autocapture, console/network capture and event props are unchanged.
+- Extras chunk 8.91 -> 9.19 KB brotli (budget 9.20 KB), replay chunk 24.95 -> 25.20 KB (budget 25.25 KB), npm initial 11.58 KB (budget 11.59 KB).
+
 ## 0.1.16 - 2026-12-04
 
 From IonBlink's own production sessions marked stuck (2026-12-03):

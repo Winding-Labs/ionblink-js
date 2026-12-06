@@ -1,12 +1,14 @@
 // Masking never leaks a password, an email or a card number: not in autocapture, not in replay, not even a length.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { INLINE, inliner, isSensitive, labelFor, looksSensitive, inputFn, maskAttrsFn, maskTextFn, publicPaths, replayOptions, SENSITIVE, textFor } from '../src/mask'
+import { INLINE, inliner, isSensitive, labelFor, looksSensitive, inputFn, maskAttrsFn, maskTextFn, publicPaths, replayOptions, SECRET, SENSITIVE, textFor } from '../src/mask'
 import { SENSITIVE_CASES } from './cases'
 import { createAuto } from '../src/auto'
 import { start as startReplay } from '../src/replay'
 import type { MaskLevel, RrwebEvent } from '../src/protocol'
 
 const SECRETS = ['hunter2-Secret!', 'jane.doe@example.com', '4242424242424242', '4242 4242 4242 4242', '+1 415 555 0134', '123456']
+/** What a replay at `off` keeps out of form()'s fields: SECRETS but the email and phone number. */
+const OFF_SECRETS = ['hunter2-Secret!', '4242424242424242', '4242 4242 4242 4242', '123456']
 
 afterEach(() => {
   document.body.innerHTML = ''
@@ -43,9 +45,10 @@ describe('sensitive fields', () => {
 
   // the same cases run against SENSITIVE in real Chrome (demo/verify.ts): happy-dom can't parse the selector `i` flag
   test('the no-selector rule', () => {
-    for (const [html, want] of SENSITIVE_CASES) {
+    for (const [html, want, secret] of SENSITIVE_CASES) {
       document.body.innerHTML = html
-      expect([html, looksSensitive(document.body.firstElementChild!)]).toEqual([html, want])
+      const el = document.body.firstElementChild!
+      expect([html, looksSensitive(el), looksSensitive(el, false)]).toEqual([html, want, secret])
     }
   })
 
@@ -60,13 +63,20 @@ describe('sensitive fields', () => {
     expect(inputFn('controls', '')('Jane', first)).toBe('****')
   })
 
-  test('at off, input values stay (scrubbed); sensitive fields, masked elements and unknown elements do not', () => {
+  test('at off, input values stay as typed (secrets scrubbed); secret fields, masked elements and unknown elements do not', () => {
     form()
     const off = inputFn('off', ',.extra')
     const first = document.querySelector('[name=first_name]') as HTMLElement
     expect(off('hunter2-Secret!', document.querySelector('[name=password]') as HTMLElement)).toBe('********')
+    expect(off('123456', document.querySelector('[name=code]') as HTMLElement)).toBe('********')
+    expect(off('4242424242424242', document.querySelector('[name=cc]') as HTMLElement)).toBe('********')
     expect(off('Jane', first)).toBe('Jane')
-    expect(off('jane.doe@example.com', first)).toBe('********************')
+    expect(off('jane.doe@example.com', first)).toBe('jane.doe@example.com')
+    expect(off('jane.doe@example.com', document.querySelector('[name=email]') as HTMLElement)).toBe('jane.doe@example.com')
+    expect(off('+1 415 555 0134', document.querySelector('[name=mobile]') as HTMLElement)).toBe('+1 415 555 0134')
+    expect(off('card 4242 4242 4242 4242', first)).toBe('card **** **** **** ****') // a card number typed anywhere
+    // every other level keeps email and phone fields out whole
+    expect(inputFn('inputs', '')('jane.doe@example.com', document.querySelector('[name=email]') as HTMLElement)).toBe('********')
     expect(off('Jane', null)).toBe('****')
     first.classList.add('extra')
     expect(off('Jane', first)).toBe('****')
@@ -87,7 +97,11 @@ describe('sensitive fields', () => {
     const btn = document.querySelector('#who') as HTMLElement
     const inputs = maskTextFn('inputs', '')
     expect(inputs('Contact jane.doe@example.com', p)).toBe('Contact ********************')
-    expect(maskTextFn('off', '')('Contact jane.doe@example.com', p)).toBe('Contact ********************') // scrubbed at every level
+    // at off the page reads as people see it: emails and phone numbers stay; card numbers and keys don't
+    expect(maskTextFn('off', '')('Contact jane.doe@example.com or +1 (415) 555-0134', p)).toBe('Contact jane.doe@example.com or +1 (415) 555-0134')
+    expect(maskTextFn('off', '')('Card 4242 4242 4242 4242', p)).toBe('Card **** **** **** ****')
+    expect(maskTextFn('off', '')('key sk_live_abcdefghijkl1234', p)).toBe('key ************************')
+    expect(maskTextFn('inputs', '')('Call +1 (415) 555-0134', p)).toBe('Call ** ***** ********')
     const controls = maskTextFn('controls', '')
     expect(controls('Hello there', p)).toBe('***** *****')
     expect(controls('Pay now', document.querySelector('button[type=submit]') as HTMLElement)).toBe('Pay now')
@@ -274,6 +288,7 @@ describe('sensitive fields', () => {
     expect(o.blockSelector).toContain('input[type=file]')
     expect(o.blockSelector.endsWith(',.extra-block')).toBe(true)
     expect(replayOptions('text').blockSelector).toContain(',img,picture,video,image')
+    expect(replayOptions('off').ignoreSelector).toBe(SECRET.replace(/ i\]/g, ']')) // at off only secrets are ignored
   })
 })
 
@@ -308,6 +323,15 @@ describe('autocapture never sends values', () => {
     expect(textFor(btn, 'text')).toBeUndefined()
     expect(textFor(document.querySelector('#who')!, 'inputs')).toBe('********************')
     expect(textFor(document.querySelector('[name=password]')!, 'inputs')).toBeUndefined()
+  })
+
+  test("click text leaves out a masked or blocked child's words", () => {
+    document.body.innerHTML =
+      '<div id="row" role="button"><b>Jane Doe</b> <span data-ib-block><i>Thanks, our budget is 40k</i></span>' +
+      ' <span class="ph-mask">Code 4821</span> <span class="ph-no-capture">hidden</span> <span>2h</span></div>'
+    const row = document.getElementById('row')!
+    expect(textFor(row, 'off')).toBe('Jane Doe 2h')
+    expect(textFor(row, 'inputs')).toBe('Jane Doe 2h')
   })
 
   test('three quick clicks on one spot are a rage click', () => {
@@ -430,7 +454,8 @@ describe('replay records no secret', () => {
     document.body.insertAdjacentHTML(
       'beforeend',
       '<div data-ib-mask><input id="m" value="Mm1maskedv"></div><div class="ph-no-capture"><input id="b" value="Bb1blockedv"></div>' +
-        '<form><input type="hidden" name="authenticity_token" value="Zx81kQhiddenv4lue"></form>',
+        '<form><input type="hidden" name="authenticity_token" value="Zx81kQhiddenv4lue"></form>' +
+        '<input type="tel" id="cvc" placeholder="CVC"><input id="note" name="note">',
     )
     const { events, h } = recordWith('off')
     const typeInto = (sel: string, v: string) => {
@@ -441,14 +466,22 @@ describe('replay records no secret', () => {
     typeInto('[name=password]', 'hunter2-Secret!-more')
     typeInto('[name=cardNumber]', '4242 4242 4242 4242 99')
     typeInto('[name=first_name]', 'Janet')
+    typeInto('[name=email]', 'janet.roe@example.org')
     typeInto('#m', 'Mm2maskedtyped')
     typeInto('#b', 'Bb2blockedtyped')
+    // a number-pad code box and a card typed into a plain field, half done
+    typeInto('#cvc', '7391')
+    typeInto('#note', '5555 5555 5555 444')
     await new Promise((r) => setTimeout(r, 50))
     h.stop()
     const json = JSON.stringify(events)
+    expect(json).not.toContain('"7391"')
+    expect(json).not.toContain('5555 5555')
     expect(json).toContain('Janet')
     expect(json).toContain('1 Main St')
-    for (const s of SECRETS) expect(json).not.toContain(s)
+    // email and phone fields are recorded as typed at off, like any other field
+    for (const s of ['jane.doe@example.com', 'janet.roe@example.org', '+1 415 555 0134']) expect(json).toContain(s)
+    for (const s of OFF_SECRETS) expect(json).not.toContain(s)
     for (const s of ['hunter2', 'Mm1maskedv', 'Mm2maskedtyped', 'Bb1blockedv', 'Bb2blockedtyped', 'Zx81kQhiddenv4lue']) expect(json).not.toContain(s)
   })
 

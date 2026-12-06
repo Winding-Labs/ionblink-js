@@ -4,22 +4,49 @@
 import type { MaskLevel } from './protocol'
 import { closest } from './dom'
 import { styleText } from './css'
-import { KEYS, maskUrl, scrub, seg } from './scrub'
+import { KEYS, maskUrl, scrub, scrubSecrets, seg } from './scrub'
 
 export { closest }
 
 // substrings of name/id (case-insensitive); 'pin' only as the whole name, since it hides inside 'shipping'
-const NAME_TOKENS = ['pass', 'pwd', 'card', 'ccnum', 'cc-num', 'cvc', 'cvv', 'iban', 'ssn', 'otp', 'secret', 'token', 'email', 'phone']
+const SECRET_TOKENS = ['pass', 'pwd', 'card', 'ccnum', 'cc-num', 'cvc', 'cvv', 'iban', 'ssn', 'otp', 'secret', 'token']
+const named = (ts: string[]): string => ts.map((t) => `input[name*=${t} i],input[id*=${t} i],textarea[name*=${t} i]`).join(',')
 
-/** Fields that are never captured at any level: no value, no length, no key timing (rrweb `ignoreSelector`).
- *  `data-rr-is-password`: rrweb's mark on a password field a "show password" toggle turned into text. */
-export const SENSITIVE =
-  'input[type=password],input[data-rr-is-password],input[type=email],input[type=tel],input[type=hidden],' +
+/** Fields never captured at any level: passwords, one-time codes, card numbers, other secrets and hidden fields. No
+ *  value, no length, no key timing (rrweb `ignoreSelector`). `data-rr-is-password`: rrweb's mark on a password field a
+ *  "show password" toggle turned into text. A `tel` field is a phone only with a sign of one (autocomplete `tel…`, a
+ *  name or id with phone, mobile or tel) and none of a code (`mobile_code`, `telVerify`, `mobile_pin`): sites give CVC, code and PIN
+ *  boxes `type=tel` for the number pad. A field named for an email and a code or PIN (`email_code`, `emailPin`), or for
+ *  a phone and a code, verification or PIN (`phoneVerificationCode`), is a code; `pin` only ends a name (`shipping`). */
+export const SECRET =
+  'input[type=password],input[data-rr-is-password],input[type=hidden],' +
+  'input[type=tel]:not([autocomplete*=tel i]):not([name*=phone i]):not([id*=phone i]):not([name*=mobile i]):not([id*=mobile i]):not([name*=tel i]):not([id*=tel i]),' +
   '[autocomplete^=cc-],[autocomplete=one-time-code],[autocomplete=current-password],[autocomplete=new-password],' +
-  '[autocomplete=email],[autocomplete=tel],input[name=pin i],input[id=pin i],textarea[name=pin i],' +
-  NAME_TOKENS.map((t) => `input[name*=${t} i],input[id*=${t} i],textarea[name*=${t} i]`).join(',')
+  'input[name=pin i],input[id=pin i],textarea[name=pin i],' +
+  named(SECRET_TOKENS) +
+  ',input[type=tel][name*=code i],input[type=tel][id*=code i],input[type=tel][name*=verif i],input[type=tel][id*=verif i],' +
+  'input[type=tel][name$=pin i],input[type=tel][id$=pin i],' +
+  (
+    [
+      ['email', '*=code'],
+      ['email', '$=pin'],
+      ['phone', '*=code'],
+      ['phone', '*=verif'],
+      ['phone', '$=pin'],
+    ] as const
+  )
+    .map(([w, k]) => `input[name*=${w} i][name${k} i],input[id*=${w} i][id${k} i],textarea[name*=${w} i][name${k} i]`)
+    .join(',')
 
-const SENSITIVE_RE = /pass|pwd|card|cc-?num|cvc|cvv|iban|ssn|otp|secret|token|email|phone|^pin$/i
+/** Secrets, plus email and phone fields: what autocapture and every level but `off` keep out. At `off` a replay records
+ *  what people type in email and phone fields, as it records the page's own text. */
+export const SENSITIVE = SECRET + ',input[type=email],input[type=tel],[autocomplete=email],[autocomplete=tel],' + named(['email', 'phone'])
+
+const SECRET_RE = /pass|pwd|card|cc-?num|cvc|cvv|iban|ssn|otp|secret|token|^pin$/i
+const CONTACT_RE = /email|phone/i
+const PHONE_RE = /phone|mobile|tel/i
+/** A name or id for an email and a code or PIN, or a phone and a code, verification or PIN (SECRET's compounds). */
+const codeFor = (v: string): boolean => (v.indexOf('email') >= 0 && /code|pin$/.test(v)) || (v.indexOf('phone') >= 0 && /code|verif|pin$/.test(v))
 
 /** Interactive controls whose labels stay readable at level `controls`. */
 export const CONTROLS =
@@ -33,6 +60,9 @@ export const CONTROLS =
 // `data-ph-mask` and, from React Native Web, which can't set a class, `testID="ph-no-capture"`.
 export const MASKED = '[data-ib-mask],.ib-mask,[data-ph-mask],.ph-mask,.ph-sensitive'
 export const NO_CAPTURE = '[data-ib-no-capture],.ib-no-capture,[data-ib-block],.ib-block,.ph-no-capture'
+/** Masked, blocked or out of capture: text under one never goes into a click's text or a label (shortText). Images and
+ *  file inputs in BLOCKED hold no text. */
+const HIDDEN = MASKED + ',' + NO_CAPTURE + ',[data-testid=ph-no-capture]'
 
 /** Always blocked in replay: marked elements (ours and PostHog's), file inputs, and upload previews (`blob:` and
  *  `data:` images). */
@@ -40,6 +70,7 @@ export const BLOCKED =
   '[data-ib-block],.ib-block,.ph-no-capture,[data-testid=ph-no-capture],input[type=file],' +
   'img[src^="blob:"],img[src^="data:"],img[srcset*="blob:"],img[srcset*="data:"],source[srcset*="blob:"],source[srcset*="data:"],' +
   'video[src^="blob:"],image[href^="data:"],image[href^="blob:"]'
+
 
 /** Also blocked at level `text`: every image and video. */
 const BLOCKED_TEXT = ',img,picture,video,image'
@@ -63,24 +94,38 @@ function canMatchI(doc: Document): boolean {
   return iFlag
 }
 
-/** True for fields that must never be captured. Matches SENSITIVE, or the same rule without selectors in an engine
- *  that can't parse the selector `i` flag. */
+/** True for fields autocapture and every replay level but `off` keep out (SENSITIVE), or the same rule without
+ *  selectors in an engine that can't parse the selector `i` flag. */
 export function isSensitive(el: Element | null): boolean {
   if (!el || !el.tagName) return false
   return canMatchI(el.ownerDocument) ? el.matches(SENSITIVE) : looksSensitive(el)
 }
 
-/** The same rule as SENSITIVE without selectors (kept in step by a test). */
-export function looksSensitive(el: Element): boolean {
+/** True for fields no level ever captures (SECRET): what a replay at `off` keeps out. */
+export function isSecret(el: Element | null): boolean {
+  if (!el || !el.tagName) return false
+  return canMatchI(el.ownerDocument) ? el.matches(SECRET) : looksSensitive(el, false)
+}
+
+/** The same rule as SENSITIVE (with `contacts` false, SECRET) without selectors (kept in step by a test). */
+export function looksSensitive(el: Element, contacts = true): boolean {
   const tag = el.tagName.toLowerCase()
   if (tag !== 'input' && tag !== 'textarea') return false
   const type = attr(el, 'type')
   const ac = attr(el, 'autocomplete')
-  const named = (n: string): boolean => SENSITIVE_RE.test(attr(el, n)) && (tag === 'input' || n === 'name')
+  const named = (n: string): boolean => {
+    const v = attr(el, n)
+    return (SECRET_RE.test(v) || (CONTACT_RE.test(v) && (contacts || codeFor(v)))) && (tag === 'input' || n === 'name')
+  }
+  const nm = attr(el, 'name')
+  const id = attr(el, 'id')
+  const phone = (ac.indexOf('tel') >= 0 || PHONE_RE.test(nm) || PHONE_RE.test(id)) && !/code|verif/.test(nm + ' ' + id) && !/pin$/.test(nm) && !/pin$/.test(id)
   return (
-    (tag === 'input' && (['password', 'email', 'tel', 'hidden'].indexOf(type) >= 0 || el.hasAttribute('data-rr-is-password'))) ||
+    (tag === 'input' &&
+      (type === 'password' || type === 'hidden' || (type === 'tel' && (contacts || !phone)) || (contacts && type === 'email') || el.hasAttribute('data-rr-is-password'))) ||
     ac.indexOf('cc-') === 0 ||
-    ['one-time-code', 'current-password', 'new-password', 'email', 'tel'].indexOf(ac) >= 0 ||
+    ['one-time-code', 'current-password', 'new-password'].indexOf(ac) >= 0 ||
+    (contacts && (ac === 'email' || ac === 'tel')) ||
     named('name') ||
     named('id')
   )
@@ -98,7 +143,9 @@ export function shortText(el: Element, max = 64): string {
   let steps = 0
   while (n && out.length < max + 16 && steps++ < 200) {
     const p = n.parentElement
-    if (p && !/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(p.tagName)) out += ' ' + n.nodeValue
+    // text inside a masked or blocked element stays out, as it does in the replay: a tap on a row that holds a hidden
+    // reply or code sends the row's other words only
+    if (p && !/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(p.tagName) && !closest(p, HIDDEN)) out += ' ' + n.nodeValue
     n = w.nextNode()
   }
   return out.replace(/\s+/g, ' ').trim().slice(0, max)
@@ -149,14 +196,15 @@ const typed = (el: Element | null): boolean =>
   !!el && (!!deep(el, '[contenteditable]:not([contenteditable=false])') || el.ownerDocument.designMode === 'on')
 
 /** rrweb `maskTextFn` for a level: every text node passes through it (maskTextSelector '*'). Typed text in an editor
- *  is masked like an input value: at every level but `off`. */
+ *  is masked like an input value: at every level but `off`. What stays is scrubbed: at `off` only of secrets and
+ *  card-like numbers (scrubSecrets: the page as people see it, emails and phone numbers included), else of all PII. */
 export function maskTextFn(level: MaskLevel, extraMask: string): (text: string, el: HTMLElement | null) => string {
   const masked = MASKED + extraMask
   return (text, el) => {
     if (!text || !text.trim()) return text
     if (level === 'text' || deep(el, masked) || (level !== 'off' && typed(el))) return stars(text)
     if (level === 'controls' && !deep(el, CONTROLS)) return stars(text)
-    return scrub(text)
+    return level === 'off' ? scrubSecrets(text) : scrub(text)
   }
 }
 
@@ -388,12 +436,13 @@ export function maskAttrsFn(
   }
 }
 
-/** rrweb `maskInputFn` for a level: sensitive fields get a fixed placeholder (no length). Other values are '*' of the
- *  same length, except at `off`, where they stay (scrubbed like text) unless a masked element holds them or the element
- *  isn't known. */
+/** rrweb `maskInputFn` for a level: fields kept out get a fixed placeholder (no length): secrets at every level, email
+ *  and phone fields too at every level but `off`. Other values are '*' of the same length, except at `off`, where
+ *  they stay as typed (scrubbed of secrets like text) unless a masked element holds them or the element isn't known. */
 export function inputFn(level: MaskLevel, extraMask: string): (text: string, el: HTMLElement | null) => string {
   const open = level === 'off' && MASKED + extraMask
-  return (text, el) => (isSensitive(el) ? '********' : open && el && !deep(el, open) ? scrub(text) : text && '*'.repeat(text.length))
+  return (text, el) =>
+    (open ? isSecret(el) : isSensitive(el)) ? '********' : open && el && !deep(el, open) ? scrubSecrets(text) : text && '*'.repeat(text.length)
 }
 
 
@@ -432,6 +481,7 @@ export interface ReplayMaskOptions {
 
 /** rrweb record options for a masking level. Extra selectors are pre-validated, comma-prefixed strings. */
 export function replayOptions(level: MaskLevel, extraMask = '', extraBlock = ''): ReplayMaskOptions {
+  const ignored = level === 'off' ? SECRET : SENSITIVE
   return {
     maskAllInputs: true, // every value goes through maskInputFn, which keeps them at `off`
     maskInputFn: inputFn(level, extraMask),
@@ -439,8 +489,8 @@ export function replayOptions(level: MaskLevel, extraMask = '', extraBlock = '')
     maskTextFn: maskTextFn(level, extraMask),
     blockSelector: BLOCKED + (level === 'text' ? BLOCKED_TEXT : '') + extraBlock,
     // rrweb throws on a selector the engine can't parse; without the `i` flag, input events still go through
-    // maskInputFn, which applies the full rule (looksSensitive)
-    ignoreSelector: canMatchI(document) ? SENSITIVE : SENSITIVE.replace(/ i\]/g, ']'),
+    // maskInputFn, which applies the full rule (looksSensitive). At `off` only secrets are ignored.
+    ignoreSelector: canMatchI(document) ? ignored : ignored.replace(/ i\]/g, ']'),
     slimDOMOptions: 'all',
     inlineStylesheet: true,
     inlineImages: false,

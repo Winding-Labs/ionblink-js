@@ -31,27 +31,42 @@ function luhn(d: string): boolean {
   return sum % 10 === 0
 }
 
-/** Card numbers (13-19 digits passing Luhn) and phone numbers (9-15 digits with separators or a leading +). */
-function digitRun(m: string): string {
+/** Card numbers (13-19 digits passing Luhn), and with `phones` phone numbers (9-15 digits with separators or a
+ *  leading +). Without `phones`, a number written with a leading + is a phone, never a card, and a run grouped like a
+ *  card (4 digits not starting with 0, 4 more, then more: a card number half typed) is still starred; national phone
+ *  numbers start with 0 and stay. */
+function digitRun(m: string, phones: boolean): string {
   const d = m.replace(/\D/g, '')
-  if (d.length >= 13 && d.length <= 19 && luhn(d)) return stars(m)
-  if (d.length >= 9 && d.length <= 15 && /^\+|[\s().-]/.test(m) && !/^\d{4}-\d{2}-\d{2}/.test(m)) return stars(m)
+  if (d.length >= 13 && d.length <= 19 && luhn(d) && (phones || m.charAt(0) !== '+')) return stars(m)
+  if (phones && d.length >= 9 && d.length <= 15 && /^\+|[\s().-]/.test(m) && !/^\d{4}-\d{2}-\d{2}/.test(m)) return stars(m)
+  if (!phones && d.length >= 9 && /^[1-9]\d{3}[ -]\d{4}(\d|[ -]\d)/.test(m)) return stars(m)
   return m
 }
 
-/** Replaces emails, card numbers, phone numbers, IBANs, US SSNs, JWTs, API keys and long tokens. */
-export function scrub(s: string): string {
+function scrubWith(s: string, contacts: boolean): string {
   if (!s) return s
-  const at = s.indexOf('@') >= 0
+  const at = contacts && s.indexOf('@') >= 0
   const digit = /\d/.test(s)
   if (!at && !digit && s.length < 32) return s
   if (at) s = s.replace(EMAIL, stars)
   if (s.length >= 20) s = s.replace(JWT, stars).replace(KEYS, stars)
   if (digit) {
-    s = s.replace(SSN, stars).replace(IBAN, stars).replace(DIGITS, digitRun)
+    s = s.replace(SSN, stars).replace(IBAN, stars).replace(DIGITS, (m) => digitRun(m, contacts))
   }
   if (s.length >= 32) s = s.replace(TOKEN, (m) => (/\d/.test(m) && /[A-Za-z]/.test(m) ? stars(m) : m))
   return s
+}
+
+/** Replaces emails, card numbers, phone numbers, IBANs, US SSNs, JWTs, API keys and long tokens. */
+export function scrub(s: string): string {
+  return scrubWith(s, true)
+}
+
+/** Replaces card numbers, IBANs, US SSNs, JWTs, API keys and long tokens; emails and phone numbers stay. What a replay
+ *  at level `off` does to page text and typed values: what people see and type, as it is, except secrets and card-like
+ *  numbers. */
+export function scrubSecrets(s: string): string {
+  return scrubWith(s, false)
 }
 
 const CLICK_IDS = ['gclid', 'gbraid', 'wbraid', 'fbclid', 'msclkid', 'ttclid', 'li_fat_id', 'twclid']
