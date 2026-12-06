@@ -416,8 +416,13 @@ export function createIonBlink(deps: CoreDeps): IonBlink {
     if (o.pages === false && nav !== 'manual') return
     const p: { path: string; nav: string; nav_type?: string; from?: string; title?: string; props?: Props } = { path: m.path, nav }
     // a full load says how the browser got here: a Back press or a reload is the visitor's, not a redirect
-    const n = nav === 'load' && typeof performance !== 'undefined' && performance.getEntriesByType && performance.getEntriesByType('navigation')[0]
-    if (n) p.nav_type = (n as PerformanceNavigationTiming).type
+    if (nav === 'load' && typeof performance !== 'undefined' && performance.getEntriesByType)
+      try {
+        const n = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+        if (n) p.nav_type = n.type
+      } catch (e) {
+        report('page.nav_type', e) // a page's own getEntriesByType that throws: the $page goes without it
+      }
     if (page.from && page.from !== m.path) p.from = page.from
     if (document.title && !path) p.title = scrub(document.title).slice(0, 200)
     const cp = cleanProps(props, true)

@@ -442,6 +442,28 @@ describe('full mode', () => {
     }
   })
 
+  test("a page whose getEntriesByType throws still gets its $page (without nav_type) and the SDK runs on", async () => {
+    config = { region_requires_consent: false, replay: { sample: 0 }, kill: false }
+    const real = performance.getEntriesByType.bind(performance)
+    const nav = spyOn(performance, 'getEntriesByType').mockImplementation(((t: string) => {
+      if (t === 'navigation') throw new Error('a page replaced it')
+      return real(t)
+    }) as typeof performance.getEntriesByType)
+    try {
+      const ib = make({}, 'full')
+      await tick(20)
+      ib.event('after_boot')
+      await ib.flush()
+      const events = posts.flatMap((p) => (p.body as WebBatch).events)
+      const page = events.find((e) => e.e === '$page')!
+      expect(page.p).toMatchObject({ nav: 'load' })
+      expect((page.p as { nav_type?: string }).nav_type).toBeUndefined()
+      expect(events.some((e) => e.e === 'after_boot')).toBe(true)
+    } finally {
+      nav.mockRestore()
+    }
+  })
+
   test('scrolling inside an element counts in $signals as inner_scrolls; the page depth reads the tall container', async () => {
     // PostHog comparison 2026-12-02: a React Native Web app scrolled its views 78 times while every $signals said
     // scrolls 0 and scroll_pct 100 (the window never scrolls)
