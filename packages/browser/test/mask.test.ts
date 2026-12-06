@@ -295,6 +295,11 @@ describe('sensitive fields', () => {
     expect(extensionUi(host('div', ':host>*{all:initial}.tip{color:red}'))).toBe(true)
     expect(extensionUi(host('x-coupons', '@font-face { font-family: x; src: url(chrome-extension://abcdef/f.woff2) } .a { color: red }'))).toBe(true)
     expect(extensionUi(host('x-notes', ':host > * { all: initial }', true))).toBe(true)
+    // a <link> to its own file, before it has loaded
+    const ln = document.createElement('x-reader')
+    document.body.appendChild(ln)
+    ln.attachShadow({ mode: 'open' }).innerHTML = '<link rel="preload" as="style" href="moz-extension://abc/ui.css"><div>UI</div>'
+    expect(extensionUi(ln)).toBe(true)
     // a site's own components: their styles, nothing of an extension's
     const site = [
       host('my-widget', ':host { display: block } .title { font-weight: 600 }'),
@@ -303,7 +308,11 @@ describe('sensitive fields', () => {
       host('my-embed', ':host { all: initial; display: block }'), // a widget resetting only its host
       host('my-list', '.row { color: red } :host > * { all: initial }'), // the reset, but not first
       host('my-empty', ''),
+      host('my-media', '@media (min-width: 1px) { :host > * { all: initial } }'), // a grouping rule's body isn't read
     ]
+    // a component the page defined that shuts the page's CSS out the same way (an embedded widget): still the site's
+    customElements.define('site-chat', class extends HTMLElement {})
+    site.push(host('site-chat', ':host > * { all: initial } .msg { color: red }'))
     for (const el of site) expect([el.tagName, extensionUi(el)]).toEqual([el.tagName, false])
     for (const el of site) expect(el.matches(BLOCKED)).toBe(false)
     expect(extensionUi(document.createElement('my-plain'))).toBe(false) // no shadow root

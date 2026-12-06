@@ -80,25 +80,34 @@ export const BLOCKED =
 /** A URL inside a browser extension's package. */
 const EXT_URL = /(chrome|moz|safari-web)-extension:\/\//
 
-/** Whether a shadow host is a browser extension's UI that EXTENSION_UI doesn't name: its open shadow root's first style
- *  sheet is a file from an extension (`chrome-extension://`, `moz-extension://`, `safari-web-extension://`), or that
- *  sheet's first rule points at one or is `:host > * { all: initial }`, the reset an extension puts between the page's
- *  CSS and its own UI. A site's own component can't load an extension's file (a visitor without that extension would
- *  see it broken) and doesn't start by wiping every style it inherits from its own page. One sheet and one rule are
- *  read, so a page full of components costs nothing to check. */
+/** Whether a shadow host is a browser extension's UI that EXTENSION_UI doesn't name. Its open shadow root either
+ *  - loads a file from an extension (`chrome-extension://`, `moz-extension://`, `safari-web-extension://`): a `<link>`
+ *    among its first elements, or its first sheet's first rule (an `@import`, an `@font-face`, a style rule's `url()`).
+ *    A site's own component can't: a visitor without that extension would see it broken. Or
+ *  - opens its first sheet with `:host > * { all: initial }`, the reset an extension puts between the page's CSS and its
+ *    own UI, on a host the page never defined. A content script can't define custom elements, and a site's components
+ *    are defined, so a site's widget that shuts the page's CSS out the same way is still recorded.
+ *  Reads at most 3 elements, one sheet and one rule (never an `@media` or `@layer`'s whole body), so a page full of
+ *  components costs nothing to check. */
 export function extensionUi(el: Element | null): boolean {
   const r = el && el.shadowRoot
   if (!r) return false
   try {
+    // a <link> not loaded yet isn't in styleSheets
+    for (let k = r.firstElementChild, i = 0; k && i < 3; k = k.nextElementSibling, i++)
+      if (k.tagName === 'LINK' && EXT_URL.test(k.getAttribute('href') || '')) return true
     // the root's first <style> or <link> sheet (happy-dom has no ShadowRoot.styleSheets), else its first adopted one
     const st = r.styleSheets ? null : (r.querySelector('style') as HTMLStyleElement | null)
     const s = (r.styleSheets ? r.styleSheets[0] : st && st.sheet) || (r.adoptedStyleSheets && r.adoptedStyleSheets[0])
-    if (s && s.href) return EXT_URL.test(s.href)
-    const rule = s && s.cssRules[0]
-    const t = rule ? rule.cssText.slice(0, 1000).replace(/\s+/g, '') : ''
-    return t.indexOf(':host>*{all:initial') === 0 || EXT_URL.test(t)
+    if (!s) return false
+    if (s.href) return EXT_URL.test(s.href)
+    const rule = s.cssRules[0] as CSSStyleRule | undefined
+    // a style rule's selector and its own declarations (not its nested rules), an @import or an @font-face
+    const t = !rule ? '' : rule.type === 1 ? rule.selectorText + '{' + rule.style.cssText : rule.type === 3 || rule.type === 5 ? rule.cssText : ''
+    if (EXT_URL.test(t)) return true
+    return t.slice(0, 40).replace(/\s+/g, '').indexOf(':host>*{all:initial') === 0 && !customElements.get(el!.localName)
   } catch (e) {
-    return false // a sheet the page can't read: not shown to be an extension's
+    return false // a sheet the page can't read, or no custom elements: not shown to be an extension's
   }
 }
 

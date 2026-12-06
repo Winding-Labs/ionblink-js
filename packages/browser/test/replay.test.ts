@@ -1,6 +1,7 @@
 import { describe, expect, setSystemTime, test } from 'bun:test'
 import { createCheckout, createCut, createLimit, start as startReplay, type Change, type SNode } from '../src/replay'
 import { LIMITS, type RrwebEvent } from '../src/protocol'
+import { BLOCKED } from '../src/mask'
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -307,11 +308,12 @@ describe("browser extensions' UI", () => {
     return out
   }
 
-  test("the snapshot keeps the site's components and has an empty box for each extension's host", () => {
+  test("the snapshot keeps the site's components; an extension's shadow root is left out", () => {
     document.body.innerHTML = '<main id="app"><h1>Pricing</h1><button id="buy">Buy</button></main>'
     host(document.getElementById('app')!, 'my-widget', ':host { display: block } .title { font-weight: 600 }', '<p class="site-title">Plans</p><slot></slot>')
     host(document.body, 'readwise-tooltip-container', `:host>*{all:initial}.icon{background:url(${PNG})}`, '<div class="Toastify"></div>')
-    host(document.body, 'x-highlighter', `:host > * { all: initial } .logo { background: url(${PNG}) }`, '<div class="tip">Save</div>')
+    const x = host(document.body, 'x-highlighter', `:host > * { all: initial } .logo { background: url(${PNG}) }`, '<div class="tip">Save</div>')
+    x.innerHTML = '<span class="light-child"></span>' // its light DOM stays
     const sent: RrwebEvent[] = []
     const h = startReplay({ level: 'off', mask: [], block: [], send: (b) => void sent.push(...b), every: () => 10, stop: () => {}, report: (w, e) => {
       throw new Error(w + ': ' + String(e))
@@ -322,58 +324,92 @@ describe("browser extensions' UI", () => {
     const json = JSON.stringify(snap)
     expect(json).not.toContain('iVBORw0KGgo') // no extension's bytes
     expect(json).not.toContain('Toastify')
-    expect(json).not.toContain('class="tip"')
+    expect(json).not.toContain('"class":"tip"')
     const all = nodes((snap.data as { node: SNode }).node)
     const tag = (t: string) => all.find((n) => (n as { tagName?: string }).tagName === t)!
-    for (const t of ['readwise-tooltip-container', 'x-highlighter']) {
-      expect(tag(t).attributes).toEqual({ rr_width: '0px', rr_height: '0px' }) // an empty box, as rrweb blocks
-      expect(tag(t).childNodes).toEqual([])
-    }
+    // Readwise by name: rrweb's empty box
+    expect(tag('readwise-tooltip-container').attributes).toEqual({ rr_width: '0px', rr_height: '0px' })
+    expect(tag('readwise-tooltip-container').childNodes).toEqual([])
+    // an unnamed one: the element and its light DOM, no shadow root
+    expect(tag('x-highlighter').childNodes!.map((n) => [n.isShadow, n.attributes && n.attributes.class])).toEqual([[undefined, 'light-child']])
     // the site's own component, shadow root and all
     const w = tag('my-widget')
     expect(w.isShadowHost).toBe(true)
-    expect(nodes(w).some((n) => n.attributes && n.attributes.class === 'site-title')).toBe(true)
+    expect(nodes(w).some((n) => n.isShadow && n.attributes && n.attributes.class === 'site-title')).toBe(true)
     expect(nodes(w).some((n) => n.attributes && String(n.attributes._cssText).includes('font-weight'))).toBe(true)
     expect(all.some((n) => n.attributes && n.attributes.id === 'buy')).toBe(true)
   })
 
-  test('nothing added later under a blocked host or into an extension\'s shadow root goes; the site\'s changes do', () => {
+  test("nothing added later into a blocked or an extension's shadow root goes; the site's changes do", () => {
     document.body.innerHTML = ''
     const site = host(document.body, 'my-widget', ':host { display: block }', '<p>Plans</p>')
-    const late = document.createElement('x-notes') // its sheet arrives after the host was recorded
+    const rw = document.createElement('readwise-tooltip-container')
+    document.body.appendChild(rw)
+    rw.attachShadow({ mode: 'open' })
+    const late = document.createElement('x-notes')
     document.body.appendChild(late)
-    late.attachShadow({ mode: 'open' }).innerHTML = '<style>:host > * { all: initial }</style><div></div>'
-    const live: Record<number, Element> = { 1: document.body, 10: document.createElement('readwise-tooltip-container'), 20: site, 30: late }
-    const cut = createCut((id) => live[id] || null)
+    const lateRoot = late.attachShadow({ mode: 'open' }) // empty when its host is recorded
+    const chat = host(document.body, 'my-chat', ':host { display: block }', '')
+    chat.setAttribute('data-ib-block', '') // the site blocks it
+    const live: Record<number, Element> = { 1: document.body, 10: rw, 20: site, 30: late, 50: chat }
+    const cut = createCut((id) => live[id] || null, BLOCKED)
     const el = (id: number, tagName: string, extra: Partial<SNode> = {}): SNode => ({ type: 2, id, tagName, attributes: {}, childNodes: [], ...extra }) as SNode
-    // rrweb's box for a blocked host (blockSelector), and a site's component, from the snapshot
-    expect(cut.box(el(10, 'readwise-tooltip-container', { attributes: { rr_width: '0px', rr_height: '0px' }, isShadowHost: true }))).toBe(true)
-    expect(cut.box(el(20, 'my-widget', { isShadowHost: true }))).toBe(false)
-    expect(cut.box(el(30, 'x-notes', { isShadowHost: true }))).toBe(true) // its sheet is there by now
     const add = (parentId: number, node: SNode) => ({ parentId, node })
-    // Readwise adds its style straight into its shadow root (rrweb records it: the root isn't inside the box)
+    // Readwise adds its style straight into its blocked host's shadow root (rrweb records that)
     expect(cut.under(add(10, el(11, 'style', { isShadow: true, childNodes: [{ type: 3, id: 12 } as SNode] })))).toBe(true)
     expect(cut.under(add(11, el(13, 'div')))).toBe(true) // and under what was left out
-    expect(cut.under(add(30, el(31, 'div', { isShadow: true })))).toBe(true)
-    // the site's: into its component's shadow root, and the page
+    // an unnamed one whose sheet comes after its host: kept until it is one, then left out
+    expect(cut.under(add(30, el(31, 'div', { isShadow: true })))).toBe(false)
+    lateRoot.innerHTML = '<style>:host > * { all: initial }</style><div></div>'
+    expect(cut.under(add(30, el(32, 'style', { isShadow: true })))).toBe(true)
+    // the site's own: into its component's shadow root, and the page
     expect(cut.under(add(20, el(21, 'p', { isShadow: true })))).toBe(false)
     expect(cut.under(add(1, el(2, 'section')))).toBe(false)
+    // a shadow host the site blocks: nothing goes into it while it is blocked (rrweb's leak); once it isn't, as before
+    expect(cut.under(add(50, el(51, 'p', { isShadow: true })))).toBe(true)
+    chat.removeAttribute('data-ib-block')
+    expect(cut.under(add(50, el(52, 'p', { isShadow: true })))).toBe(false)
     const d: Change = {
       source: 0,
       adds: [],
       texts: [{ id: 12 }, { id: 21 }],
       attributes: [{ id: 10, attributes: { 'data-active': 'true' } }, { id: 13, attributes: { class: 'open' } }, { id: 2, attributes: { class: 'shown' } }],
-      removes: [{ parentId: 11, id: 12 }, { parentId: 1, id: 10 }],
+      removes: [{ parentId: 11, id: 12 }, { parentId: 1, id: 10 }, { parentId: 50, id: 51 }],
     }
     expect(cut.keep(d)).toBe(true)
     expect(d.texts).toEqual([{ id: 21 }])
-    expect(d.attributes).toEqual([{ id: 2, attributes: { class: 'shown' } }])
-    expect(d.removes).toEqual([{ parentId: 1, id: 10 }]) // the host itself leaving the page still goes
-    // a change all inside the extension: dropped whole; so are a click and a scroll on its nodes
+    expect(d.attributes).toEqual([{ id: 10, attributes: { 'data-active': 'true' } }, { id: 2, attributes: { class: 'shown' } }]) // a host's own
+    expect(d.removes).toEqual([{ parentId: 1, id: 10 }]) // the host leaving the page still goes
+    // a change all inside what was left out: dropped whole; so are a click and a scroll on its nodes
     expect(cut.keep({ source: 0, adds: [], texts: [{ id: 12 }], attributes: [], removes: [] })).toBe(false)
     expect(cut.keep({ source: 2, id: 13 })).toBe(false)
-    expect(cut.keep({ source: 3, id: 31 })).toBe(false)
-    expect(cut.keep({ source: 2, id: 21 })).toBe(true) // a click on the site's component
-    expect(cut.keep({ source: 15, id: 10 })).toBe(true) // adopted sheets may be shared with the page: kept
+    expect(cut.keep({ source: 3, id: 32 })).toBe(false)
+    expect(cut.keep({ source: 2, id: 21 })).toBe(true) // a click in the site's component
+    expect(cut.keep({ source: 2, id: 50 })).toBe(true) // and on what the site blocked: rrweb decides, as before
+    // a node recorded again outside (a new snapshot, a move) is the page's again
+    cut.node(el(13, 'div'))
+    expect(cut.keep({ source: 2, id: 13 })).toBe(true)
+    // adopted sheets: an extension's are dropped with their later rule changes; the page's go; ids restart at a snapshot
+    expect(cut.keep({ source: 15, id: 10, styles: [{ styleId: 1 }] })).toBe(false)
+    expect(cut.keep({ source: 8, styleId: 1 })).toBe(false)
+    expect(cut.keep({ source: 15, id: 20, styles: [{ styleId: 2 }] })).toBe(true)
+    expect(cut.keep({ source: 15, id: 50, styles: [{ styleId: 3 }] })).toBe(true) // the site's blocked host: may share it
+    expect(cut.keep({ source: 8, styleId: 2 })).toBe(true)
+    cut.snap()
+    expect(cut.keep({ source: 8, styleId: 1 })).toBe(true)
+  })
+
+  test("an element the site blocks for a while (a lazy image's data: placeholder) records as before once it isn't", () => {
+    document.body.innerHTML = '<img id="lazy" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">'
+    const img = document.getElementById('lazy')!
+    const cut = createCut((id) => (id === 40 ? img : null), BLOCKED)
+    const box = { type: 2, id: 40, tagName: 'img', attributes: { rr_width: '300px', rr_height: '200px' }, childNodes: [] } as unknown as SNode
+    cut.node(box) // rrweb's box in the snapshot
+    img.setAttribute('src', 'https://shop.example.com/photo.jpg')
+    const d: Change = { source: 0, adds: [], texts: [], removes: [], attributes: [{ id: 40, attributes: { src: 'https://shop.example.com/photo.jpg' } }] }
+    expect(cut.keep(d)).toBe(true)
+    expect(d.attributes!.length).toBe(1)
+    expect(cut.keep({ source: 2, id: 40 })).toBe(true)
+    expect(cut.under({ parentId: 40, node: { type: 2, id: 41, tagName: 'span', attributes: {}, childNodes: [] } as unknown as SNode })).toBe(false)
   })
 })

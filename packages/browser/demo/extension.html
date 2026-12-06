@@ -3,11 +3,12 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <!-- A site with its own web component, and the UI three browser extensions add to it (made here by the page's
+    <!-- A site with its own web component, and the UI four browser extensions add to it (made here by the page's
          script, as a content script would): a Readwise-style highlighter (by name; its host first, its stylesheet a
-         moment later), an unnamed one with the extension reset that is there before recording starts, and one whose
-         first rule points at its own package. Replays keep the site's text, component and clicks and none of the
-         extensions' bytes (demo/verify.ts, scenario G). ?noext=1 leaves the extensions out (the baseline). -->
+         moment later), an unnamed one with the extension reset that is there before recording starts, an unnamed one
+         whose reset comes after its host was recorded, and one whose first rule points at its own package. Replays
+         keep the site's text, component and clicks and none of the extensions' bytes (demo/verify.ts, scenario G).
+         ?noext=1 leaves the extensions out (the baseline). -->
     <title>IonBlink extension UI</title>
     <script src="{{API}}/sdk/v1.js" data-key="{{KEY}}" async></script>
     <style>
@@ -66,6 +67,11 @@
         document.body.appendChild(h)
         const r = h.attachShadow({ mode: 'open' })
         setTimeout(() => (r.innerHTML = `<style>${sheet(':host>*{all:initial}:host>style{display:none}')}</style><div><div class="tip">EXTTEXT Saved to Readwise</div></div>`), 50)
+        // unnamed, its host recorded empty, then its stylesheet (the reset first) and UI
+        const n = document.createElement('x-late-notes')
+        document.body.appendChild(n)
+        const nr = n.attachShadow({ mode: 'open' })
+        setTimeout(() => (nr.innerHTML = `<style>${sheet(':host > * { all: initial } :host > style { display: none }')}</style><div class="tip">EXTTEXT Note saved</div>`), 80)
         // a coupon finder whose first rule loads a font from its own package
         const c = document.createElement('div')
         c.className = 'coupon-bar-root'
