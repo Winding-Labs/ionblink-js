@@ -377,14 +377,16 @@ against the four values (never index an object with it), bound every string and 
 
 ## Privacy guarantees ingest can rely on
 
-- Password, email, phone, card and one-time-code fields are never captured: no value, no length, no key timing, in no
-  lane. Replay shows them as a fixed `********`.
-- Text is scrubbed of emails, card numbers (Luhn), phone numbers, IBANs, SSNs, JWTs, API keys and long tokens before it
-  leaves the browser, at every masking level. Page URLs keep only `utm_*`, ad click ids and site-listed query keys;
+- Password, card, one-time-code, PIN, secret- or token-named and hidden fields are never captured: no value, no
+  length, no key timing, in no lane. Replay shows them as a fixed `********`. Email and phone fields are kept out the
+  same way in autocapture and at every masking level but `off`, where a replay records them as typed.
+- Text is scrubbed of card numbers (Luhn), IBANs, SSNs, JWTs, API keys and long tokens before it leaves the browser,
+  at every masking level, and of emails and phone numbers too everywhere but a replay at `off` (its page text and
+  typed values: the page as people see it). Page URLs keep only `utm_*`, ad click ids and site-listed query keys;
   other values become `*`, and path segments carrying an email or a long id become `:redacted`.
 - Replay attributes: inline handlers dropped, links masked like page URLs, `src`/`srcset` and `data-*` scrubbed,
   `title`/`alt`/`aria-label`/`placeholder` masked like text. `blob:` and `data:` images and file inputs are blocked.
-- Masking levels: `off` (only the above and marked elements), `inputs` (also every input value), `controls` (all
+- Masking levels: `off` (only the secrets above and marked elements), `inputs` (also every input value), `controls` (all
   text except control labels), `text` (all text and images). The site's setting (`replay.mask` in /v1/config, `off`
   for a new site) decides when the page sets no `mask`; a page's `mask` is a floor it can only raise. Before the config
   is known the web SDK uses `inputs`, a phone `text`. An SDK that predates `off` ignores it and keeps its own default.

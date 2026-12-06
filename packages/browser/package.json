@@ -1,6 +1,6 @@
 {
   "name": "ionblink-js",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "description": "IonBlink for the browser: product analytics built for agents. Events, autocapture, agent signals, masked session replay that loads only when recorded. 10.8 KB core (brotli), no cookies.",
   "license": "MIT",
   "author": "Winding Labs",

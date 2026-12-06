@@ -152,13 +152,15 @@ can carry out the withdrawal. The choice is kept for 6 months.
 
 ## Masking
 
-- Password, email, phone, card, one-time-code and hidden fields are never captured at any level: no value, no
-  length, no keystroke timing. Replay shows a fixed `********`.
+- Password, card, one-time-code, PIN, secret- or token-named and hidden fields are never captured at any level: no
+  value, no length, no keystroke timing. Replay shows a fixed `********`. Email and phone fields are kept out the same
+  way at every level but `off`, where they record as typed like any other field.
 - What people type in a `contenteditable` editor (or a `designMode` document) is masked like an input: at every level
   but `off`.
-- Emails, card numbers, phone numbers, IBANs, SSNs, JWTs, API keys and long tokens are scrubbed from all text,
-  attributes and URLs before they leave the browser.
-- Levels: `off` (nothing hidden but the fields, patterns and marked elements above and below), `inputs` (input values
+- Card numbers, IBANs, SSNs, JWTs, API keys and long tokens are scrubbed from all text, attributes and URLs before
+  they leave the browser; emails and phone numbers too, except in a replay's page text and typed values at `off`
+  (the page as people see it).
+- Levels: `off` (nothing hidden but the secrets, patterns and marked elements above and below), `inputs` (input values
   hidden, page text readable, as PostHog does), `controls` (all text hidden except buttons, links and labels), `text`
   (all text and images hidden). Without a `mask` option the site's masking setting in IonBlink decides (`off` for a new
   site), and `inputs` until it is known; a page's `mask` option is a floor the site's setting can only raise.

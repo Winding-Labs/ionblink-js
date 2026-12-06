@@ -1,5 +1,18 @@
 # Changelog: ionblink-js
 
+## 0.1.17 - 2026-12-05
+
+Replays at masking level `off` (every site's default) show the page as people see it and what they type (owner,
+2026-12-05: "make sure no masking is happening"):
+
+- Page text, attributes and typed values keep emails and phone numbers. A site's own `hello@…` link in the footer and
+  its SMS number were starred on every page of every site at `off`.
+- Email and phone fields record as typed at `off`, like any other field; they were a fixed `********`.
+- Still kept out at every level: password, card, one-time-code, PIN, secret- or token-named and hidden fields, and
+  card numbers, IBANs, SSNs, JWTs, API keys and long tokens in any text. Other levels (`inputs`, `controls`, `text`),
+  autocapture, console/network capture and event props are unchanged.
+- Extras chunk 8.91 -> 8.95 KB brotli (budget 8.96 KB), replay chunk 24.95 -> 24.96 KB (budget 24.97 KB).
+
 ## 0.1.16 - 2026-12-04
 
 From IonBlink's own production sessions marked stuck (2026-12-03):
