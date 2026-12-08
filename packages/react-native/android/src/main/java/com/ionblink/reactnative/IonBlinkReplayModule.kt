@@ -331,10 +331,14 @@ class IonBlinkReplayModule : Module() {
      *  a card. */
     private fun secretField(e: TextView): Boolean {
       if (isPassword(e)) {
-        WAS_PASSWORD.add(e)
+        WAS_PASSWORD[e] = e.id
         return true
       }
-      if (WAS_PASSWORD.contains(e)) return true
+      val was = WAS_PASSWORD[e]
+      if (was != null) {
+        if (was == e.id) return true
+        WAS_PASSWORD.remove(e) // recycled for another TextInput (a new React tag)
+      }
       val hints = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) e.autofillHints else null
       return hints?.any { h -> SECRET_HINTS.any { h.contains(it, ignoreCase = true) } } == true
     }
@@ -474,9 +478,10 @@ class IonBlinkReplayModule : Module() {
        *  (smsOTPCode, emailOTPCode, 2faAppOTPCode), card fields (creditCardNumber, creditCardSecurityCode,
        *  creditCardExpiration…) and gift cards. */
       val SECRET_HINTS = listOf("password", "otp", "creditCard", "giftCard")
-      /** Text views seen as password fields: a "show password" toggle makes the password plain text, so at `off` such a
-       *  field stays masked. Weak, main thread only. */
-      val WAS_PASSWORD: MutableSet<View> = java.util.Collections.newSetFromMap(java.util.WeakHashMap<View, Boolean>())
+      /** Text views seen as password fields, with their id (React Native's tag): a "show password" toggle makes the
+       *  password plain text, so at `off` such a field stays masked while it is the same React view (a view recycled for
+       *  another TextInput gets a new tag). Weak keys, main thread only. */
+      val WAS_PASSWORD = java.util.WeakHashMap<View, Int>()
       /** getText() of view classes that aren't TextViews (PreparedLayoutTextView), or null when there is none. */
       val TEXT_GETTERS = HashMap<Class<*>, java.lang.reflect.Method?>()
       val WHITESPACE = Regex("\\s+")

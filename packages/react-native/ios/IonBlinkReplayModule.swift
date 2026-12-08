@@ -273,9 +273,11 @@ final class IonBlinkWalk {
     }
     return s
   }()
-  /// Text fields and views seen with secure text entry: a "show password" toggle turns it off and the password shows as
-  /// plain text, so at `off` such a field stays masked (rrweb's data-rr-is-password on the web). Weak, main thread only.
-  static let wasSecure = NSHashTable<UIView>.weakObjects()
+  /// Text fields and views seen with secure text entry, with the React tag they had: a "show password" toggle turns it
+  /// off and the password shows as plain text, so at `off` such a field stays masked (rrweb's data-rr-is-password on the
+  /// web) while it shows the same React view. Fabric recycles a text input's view for another TextInput under a new tag,
+  /// which ends the mark. Weak keys, main thread only.
+  static let wasSecure = NSMapTable<UIView, NSNumber>.weakToStrongObjects()
   static let attributedTextSel = NSSelectorFromString("attributedText")
 
   init(window: UIWindow, level: Int, debug: Bool) {
@@ -399,10 +401,19 @@ final class IonBlinkWalk {
     return nil
   }
 
-  /// The `off` level: secure text entry (now or once), or a password, one-time-code or card field.
+  /// The `off` level: secure text entry (now, or before on the same React view), or a password, one-time-code or card
+  /// field.
   private func secretField(_ v: UIView, secure: Bool, type: UITextContentType?) -> Bool {
-    if secure { IonBlinkWalk.wasSecure.add(v) }
-    if secure || IonBlinkWalk.wasSecure.contains(v) { return true }
+    // React Native's text field is a subview of the component view that holds the React tag (0 while recycled)
+    let tag = v.tag != 0 ? v.tag : (v.superview?.tag ?? 0)
+    if secure {
+      IonBlinkWalk.wasSecure.setObject(NSNumber(value: tag), forKey: v)
+      return true
+    }
+    if let was = IonBlinkWalk.wasSecure.object(forKey: v) {
+      if was.intValue == tag { return true }
+      IonBlinkWalk.wasSecure.removeObject(forKey: v) // recycled for another TextInput
+    }
     guard let t = type else { return false }
     return IonBlinkWalk.secretTypes.contains(t)
   }
