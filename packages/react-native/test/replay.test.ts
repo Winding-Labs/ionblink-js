@@ -3,12 +3,17 @@ import type { ReplayChunk } from '../src/protocol'
 import type { NativeFrame, ReplayNative } from '../src/replay'
 import { phone, ticks, type ConfigAnswer } from './fake'
 
-/** A native module that answers a new 1x1 frame per look (or `same` when told). */
-function native(o: { same?: () => boolean; ms?: number } = {}): ReplayNative & { looks: number; masks: string[] } {
+/** A native module that answers a new 1x1 frame per look (or `same` when told). `v`: what info() says (2 from 0.1.4:
+ *  it knows `off`; 1 is 0.1.2 and 0.1.3; null: info() throws). */
+function native(o: { same?: () => boolean; ms?: number; v?: number | null } = {}): ReplayNative & { looks: number; masks: string[] } {
   let n = 0
   const m = {
     looks: 0,
     masks: [] as string[],
+    info() {
+      if (o.v === null) throw new Error('no info')
+      return { v: o.v ?? 2, format: 'webp', platform: 'ios' }
+    },
     async capture(opts: { mask: string; lastHash: string | null }): Promise<NativeFrame | null> {
       m.looks++
       m.masks.push(opts.mask)
@@ -24,20 +29,43 @@ const chunks = (p: ReturnType<typeof phone>) => p.reqs.filter((r) => r.url.inclu
 const evs = (p: ReturnType<typeof phone>) => chunks(p).flatMap((r) => (r.body as ReplayChunk).replay as { type: number; data: any }[]) // eslint-disable-line @typescript-eslint/no-explicit-any
 
 describe('replay', () => {
-  test("the site's level decides when the app sets none (off is the native side's inputs); the app's own is a floor", async () => {
+  test("the site's level decides when the app sets none (off reaches the native side as off); the app's own is a floor", async () => {
     const off = { region_requires_consent: false, replay: { sample: 1, mask: 'off' as const }, kill: false }
     const n = native()
     const p = phone({ replay: n, config: off })
     await p.settle()
     await p.advance(3000)
-    expect(p.c.state().replay.mask).toBe('inputs')
-    expect(n.masks.length > 0 && n.masks.every((m) => m === 'inputs')).toBe(true)
+    expect(p.c.state().replay.mask).toBe('off')
+    expect(n.masks.length > 0 && n.masks.every((m) => m === 'off')).toBe(true)
+    await p.advance(11000)
+    await ticks()
+    const marks = evs(p).filter((e) => e.type === 5 && e.data.tag === 'ib.mobile')
+    expect(marks.length > 0 && marks.every((e) => e.data.payload.mask === 'off')).toBe(true)
     const m = native()
     const q = phone({ replay: m, config: off, options: { replay: { mask: 'controls' } } })
     await q.settle()
     await q.advance(3000)
     expect(q.c.state().replay.mask).toBe('controls')
     expect(m.masks.length > 0 && m.masks.every((x) => x === 'controls')).toBe(true)
+    // the app's own `off` is raised by the site's level, never the other way round
+    const k = native()
+    const r = phone({ replay: k, config: { ...off, replay: { sample: 1, mask: 'text' as const } }, options: { replay: { mask: 'off' } } })
+    await r.settle()
+    await r.advance(3000)
+    expect(r.c.state().replay.mask).toBe('text')
+    expect(k.masks.length > 0 && k.masks.every((x) => x === 'text')).toBe(true)
+  })
+
+  test("an older native module (0.1.2, 0.1.3: info v 1, or no answer) gets inputs for off: it would read off as text", async () => {
+    const off = { region_requires_consent: false, replay: { sample: 1, mask: 'off' as const }, kill: false }
+    for (const v of [1, null]) {
+      const n = native({ v })
+      const p = phone({ replay: n, config: off })
+      await p.settle()
+      await p.advance(3000)
+      expect(p.c.state().replay.mask).toBe('inputs')
+      expect(n.masks.length > 0 && n.masks.every((m) => m === 'inputs')).toBe(true)
+    }
   })
 
   test('stays off until the site turns it on (sample 0, or no config at all: fails closed)', async () => {

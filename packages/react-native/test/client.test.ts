@@ -25,7 +25,7 @@ describe('batching', () => {
     const all = p.batches().map(body)
     expect(all.map((x) => x.seq)).toEqual([0, 1, 2])
     expect(new Set(all.map((x) => x.anon)).size).toBe(1)
-    expect(all[0]!.sdk).toEqual({ name: 'ionblink-react-native', v: '0.1.3' })
+    expect(all[0]!.sdk).toEqual({ name: 'ionblink-react-native', v: '0.1.4' })
     expect(all[0]!.context!.app.version).toBe('1.2.0')
     expect(all[0]!.context!.replay).toEqual({ on: false, off_reason: 'unsupported' })
     expect(all[1]!.context).toBeUndefined() // context only on the first batch and when it changes

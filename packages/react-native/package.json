@@ -1,6 +1,6 @@
 {
   "name": "ionblink-react-native",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "IonBlink for React Native and Expo (Expo Go included): product analytics built for agents. Events, screens, sessions, app lifecycle, taps, agent hints.",
   "license": "MIT",
   "author": "Winding Labs",
