@@ -185,14 +185,17 @@ full snapshot it has, so a lost chunk blanks the replay until the next one, not 
 ## Phone replays (`ionblink-react-native`)
 
 The same `ReplayChunk` on the same lane, so the rrweb player plays it unchanged. The frames are screenshots masked on
-the phone by the package's native module (text inputs, sensitive fields, web views, maps, video, GPU-drawn views,
-PDFs, native charts, SwiftUI and Compose views, and views marked `ionblink-no-capture` with everything below them,
-always; text and images at the `controls` and `text` levels, which `ionblink-unmask` can lift for plain text and images
-only; any other unknown leaf view at `text`), one pixel per point, WebP (JPEG on iOS when the app lacks libwebp):
+the phone by the package's native module, one pixel per point, WebP (JPEG on iOS when the app lacks libwebp). At
+`off` (0.1.4 and later) only secrets are masked: password, one-time-code and card fields, text that reads as an API key,
+token, card number, IBAN or SSN, and views marked `ionblink-no-capture` with everything below them. At `inputs` and
+above, also every text input, sensitive field, web view, map, video, GPU-drawn view, PDF, native chart, SwiftUI and
+Compose view; text and images at the `controls` and `text` levels, which `ionblink-unmask` can lift for plain text and
+images only; any other unknown leaf view at `text`:
 
 1. Meta (`type: 4`) `{ href: <route pattern>, width, height }`, the screen in points.
 2. Custom (`type: 5`) `{ tag: 'ib.mobile', payload: { v: 1, platform: 'ios' | 'android', format: 'image/jpeg' |
-   'image/webp', mask: 'inputs' | 'controls' | 'text' } }` (`MobileReplayMark`; a phone sends `off` as `inputs`): the server's sign that the frames
+   'image/webp', mask: 'off' | 'inputs' | 'controls' | 'text' } }` (`MobileReplayMark`; 0.1.2 and 0.1.3, or 0.1.4's JS on
+   an older native module, send `off` as `inputs`): the server's sign that the frames
    are pictures, not a page's DOM.
 3. Full snapshot (`type: 2`): a document whose body holds one `<img>` (node id 8) the size of the screen, its `src` the
    frame as a `data:` URL. Again at a screen change, a rotation, a return from the background and at least every 60 s.

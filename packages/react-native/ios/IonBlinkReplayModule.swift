@@ -3,6 +3,13 @@
 //
 // One capture, on the main thread:
 //   1. walk the key window's views and collect mask rects (window points) by the level JS asks for:
+//        off          the screen as people see it, what they type included. Only secrets: secure text entry (and a
+//                     field once seen secure: a "show password" toggle), password, one-time-code and card fields
+//                     (textContentType), text that reads as an API key, a JWT, a long token, a card number (Luhn), an
+//                     IBAN or a US SSN (`secretText`, the web SDK's scrubSecrets) in a label, React Native text or a
+//                     text input, and views marked `ionblink-no-capture` (or `ph-no-capture`) as below. Plain text
+//                     inputs, text, images, web views, maps, video and unknown views show as drawn (a GPU-drawn view
+//                     may come out black: drawHierarchy can't read it). Touches on secret fields are dropped.
 //        always       every text input (TextInput: RCTUITextField, RCTUITextView; secure and sensitive ones drop their
 //                     touches too), web views, maps and video, GPU-drawn views (Metal, OpenGL: Skia), camera previews,
 //                     remote (out-of-process) views, PDFs, native charts, every layer that draws inside a SwiftUI (or
@@ -10,7 +17,7 @@
 //                     `ionblink-no-capture` (or PostHog's `ph-no-capture`) with everything below them: each
 //                     descendant's own rect is masked too, so children that overflow a wrapper (or sit anywhere,
 //                     absolutely positioned) are covered, and touches on any of them are dropped
-//        inputs       nothing more
+//        inputs       nothing more (the lowest level but `off`)
 //        controls     + all text (RN Text, UILabel) except text inside a button, link or UIControl, + all images
 //        text         + all text and all images (the default: as strict as PostHog's maskAllTextInputs +
 //                     maskAllImages), + every other leaf view (no subviews) whose class isn't on the short known-safe
@@ -56,8 +63,9 @@ public class IonBlinkReplayModule: Module {
   public func definition() -> ModuleDefinition {
     Name("IonBlinkReplay")
 
+    // v 2: knows the `off` level (0.1.4); JS sends `inputs` for `off` to v 1
     Function("info") { () -> [String: Any] in
-      ["v": 1, "format": IonBlinkWebP.available() ? "webp" : "jpeg", "platform": "ios"]
+      ["v": 2, "format": IonBlinkWebP.available() ? "webp" : "jpeg", "platform": "ios"]
     }
 
     AsyncFunction("capture") { (o: IonBlinkCaptureOptions, promise: Promise) in
@@ -102,7 +110,8 @@ enum IonBlinkCapture {
       promise.resolve(nil)
       return
     }
-    let level = o.mask == "inputs" ? 0 : o.mask == "controls" ? 1 : 2
+    // an unknown level is `text`: a newer JS's level masks as much as this module can
+    let level = o.mask == "off" ? -1 : o.mask == "inputs" ? 0 : o.mask == "controls" ? 1 : 2
     let walk = IonBlinkWalk(window: window, level: level, debug: o.debug)
     walk.walk(window, clip: bounds, unmasked: false, interactive: false, animated: false, blocked: false)
     // debug: what the walk saw, on every answer (a dropped look too)
@@ -220,6 +229,8 @@ final class IonBlinkWalk {
   /// masked content is moving (an animation or a scroll): the pixels can't be matched to these rects
   var moving = false
   var classes: [String: Int]?
+  /// how many of Stripe's views the `off` walk is inside
+  var payDepth = 0
   /// debug: the class and rect of each mask over a quarter of the window ("Class WxH@x,y"), so a screen that comes out
   /// all grey says why
   var big: [String]?
@@ -230,6 +241,8 @@ final class IonBlinkWalk {
   /// the view newer React Native draws a paragraph's text in, inside RCTParagraphComponentView
   static let paragraphText: AnyClass? = NSClassFromString("RCTParagraphTextView")
   static let svg: AnyClass? = NSClassFromString("RNSVGSvgView")
+  /// React Native's multiline TextInput, whose `placeholder` is an NSString property
+  static let rnTextView: AnyClass? = NSClassFromString("RCTUITextView")
   /// Views that draw what we can't see into: maps, video, payment sheets, platform web views, the snapshot and portal
   /// views UIKit shows other views' pixels through during transitions, remote views (another process draws them:
   /// system pickers and sheets), PDFs and native charts (DGCharts). (SwiftUI's hosting views: maskHosted.) Masked at every level, matched by class name. So is any view whose layer the GPU or a media pipeline
@@ -253,6 +266,23 @@ final class IonBlinkWalk {
   ]
   /// Fields whose taps are dropped too: a PIN pad or a password can't be rebuilt from where the finger went.
   static let noTouchTypes: Set<UITextContentType> = [.newPassword, .oneTimeCode, .creditCardNumber, .password]
+  /// The fields the `off` level masks by type: passwords, one-time codes and every card field (the web's `cc-*`).
+  static let secretTypes: Set<UITextContentType> = {
+    var s: Set<UITextContentType> = [.password, .newPassword, .oneTimeCode, .creditCardNumber]
+    if #available(iOS 17.0, *) {
+      s.formUnion([
+        .creditCardSecurityCode, .creditCardName, .creditCardGivenName, .creditCardMiddleName, .creditCardFamilyName,
+        .creditCardExpiration, .creditCardExpirationMonth, .creditCardExpirationYear, .creditCardType,
+      ])
+    }
+    return s
+  }()
+  /// Text fields and views seen with secure text entry, with the React tag they had: a "show password" toggle turns it
+  /// off and the password shows as plain text, so at `off` such a field stays masked (rrweb's data-rr-is-password on the
+  /// web) while it shows the same React view. Fabric recycles a text input's view for another TextInput under a new tag,
+  /// which ends the mark. Weak keys, main thread only.
+  static let wasSecure = NSMapTable<UIView, NSNumber>.weakToStrongObjects()
+  static let attributedTextSel = NSSelectorFromString("attributedText")
 
   init(window: UIWindow, level: Int, debug: Bool) {
     self.window = window
@@ -364,6 +394,119 @@ final class IonBlinkWalk {
     for d in drawn { add(d, by: v) }
   }
 
+  /// The text a text view shows: a UILabel's, a React Native paragraph's (`attributedText`, public for introspection),
+  /// or the old architecture's RCTTextView's (its accessibility label is its text unless the app set one).
+  private func textOf(_ v: UIView) -> String? {
+    if let l = v as? UILabel { return l.attributedText?.string ?? l.text }
+    if isA(v, IonBlinkWalk.rnText) { return v.accessibilityLabel }
+    if v.responds(to: IonBlinkWalk.attributedTextSel), let a = v.perform(IonBlinkWalk.attributedTextSel)?.takeUnretainedValue() as? NSAttributedString {
+      return a.string
+    }
+    return nil
+  }
+
+  /// The `off` level: secure text entry (now, or before on the same React view), or a password, one-time-code or card
+  /// field.
+  private func secretField(_ v: UIView, secure: Bool, type: UITextContentType?) -> Bool {
+    // React Native's text field is a subview of the component view that holds the React tag (0 while recycled)
+    let tag = v.tag != 0 ? v.tag : (v.superview?.tag ?? 0)
+    if secure {
+      IonBlinkWalk.wasSecure.setObject(NSNumber(value: tag), forKey: v)
+      return true
+    }
+    if let was = IonBlinkWalk.wasSecure.object(forKey: v) {
+      if was.intValue == tag { return true }
+      IonBlinkWalk.wasSecure.removeObject(forKey: v) // recycled for another TextInput
+    }
+    guard let t = type else { return false }
+    return IonBlinkWalk.secretTypes.contains(t)
+  }
+
+  /// The `off` level's walk: only secrets are masked (secret fields, secret text); everything else shows as drawn, and
+  /// every view is walked into (a marked view or a secret field can sit anywhere, inside a web view's or a hosting
+  /// view's subviews too).
+  private func walkOff(_ v: UIView, visible: CGRect, childClip: CGRect, anim: Bool) {
+    // inside one of Stripe's views (a card field, the payment sheet in the app's window) every text field is a secret
+    let n = NSStringFromClass(type(of: v))
+    let pay = n.hasPrefix("STP") || n.hasPrefix("Stripe")
+    if pay { payDepth += 1 }
+    defer { if pay { payDepth -= 1 } }
+    if let f = v as? UITextField {
+      let secret = secretField(f, secure: f.isSecureTextEntry, type: f.textContentType) || namedSecret(f, placeholder: f.placeholder)
+      if secret || secretText(f, f.text) { add(visible, touch: secret, by: v) }
+      return
+    }
+    if let t = v as? UITextView {
+      let secret = secretField(t, secure: t.isSecureTextEntry, type: t.textContentType)
+        || (t.isEditable && namedSecret(t, placeholder: isA(t, IonBlinkWalk.rnTextView) ? IonBlinkWalk.string(t, IonBlinkWalk.placeholderSel) : nil))
+      if secret || secretText(t, t.text) {
+        add(visible, touch: secret, by: v)
+        return
+      }
+      if t.isEditable { return } // a text input: its own subviews are its caret and placeholder
+    } else if let w = v as? WKWebView {
+      // shown as drawn, but while a password, one-time-code or card field in it has the keyboard, masked: the field's
+      // last typed character shows for a moment. Nothing of the app's can sit inside, so it isn't walked into.
+      if IonBlinkWalk.webSecretFocus(w) { add(visible, touch: true, by: v) }
+      return
+    } else if isText(v) && secretText(v, textOf(v)) {
+      add(visible, by: v)
+      return
+    }
+    for s in v.subviews {
+      walk(s, clip: childClip, unmasked: false, interactive: false, animated: anim, blocked: false)
+      if over { return }
+    }
+  }
+
+  /// The key of the last secret-text answer a view keeps (an associated object, so it goes with the view): a text is
+  /// read again each look, but the patterns run only when it changed. Main thread only.
+  static var memoKey: UInt8 = 0
+
+  private func secretText(_ v: UIView, _ s: String?) -> Bool {
+    guard let s = s, !s.isEmpty else { return false }
+    if let m = objc_getAssociatedObject(v, &IonBlinkWalk.memoKey) as? IonBlinkSecretMemo, m.text == s { return m.secret }
+    let secret = IonBlinkSecret.text(s)
+    objc_setAssociatedObject(v, &IonBlinkWalk.memoKey, IonBlinkSecretMemo(s, secret), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    return secret
+  }
+
+  /// A text input named for a secret, as the web SDK reads an input's name and id: its testID (React Native sets it as
+  /// the field's accessibilityIdentifier) or its placeholder (`IonBlinkSecret.named`), or any text field in one of
+  /// Stripe's views (card, CVC and expiry fields that may carry no content type).
+  private func namedSecret(_ v: UIView, placeholder: String?) -> Bool {
+    if payDepth > 0 { return true }
+    return IonBlinkSecret.named(id: v.accessibilityIdentifier, placeholder: placeholder)
+  }
+
+  static let placeholderSel = NSSelectorFromString("placeholder")
+  static let textInputTraitsSel = NSSelectorFromString("textInputTraits")
+
+  /// An NSString property read through a selector, when the view has one (React Native's multiline input has a
+  /// placeholder; UITextView doesn't).
+  static func string(_ o: NSObject, _ sel: Selector) -> String? {
+    guard o.responds(to: sel) else { return nil }
+    return o.perform(sel)?.takeUnretainedValue() as? String
+  }
+
+  /// The web view's focused field is a password, one-time-code or card field: WebKit's content view is the first
+  /// responder and says so through its text input traits (its own, or the private `textInputTraits` object it keeps for
+  /// the focused element). Unknown: false (the web view shows as drawn).
+  static func webSecretFocus(_ w: WKWebView) -> Bool {
+    guard let c = w.scrollView.subviews.first(where: { NSStringFromClass(type(of: $0)).contains("WKContentView") }), c.isFirstResponder else {
+      return false
+    }
+    func secret(_ o: NSObject) -> Bool {
+      guard let t = o as? UITextInputTraits else { return false }
+      if t.isSecureTextEntry == true { return true }
+      if let ct = t.textContentType, let type = ct { return secretTypes.contains(type) }
+      return false
+    }
+    if secret(c) { return true }
+    if c.responds(to: textInputTraitsSel), let o = c.perform(textInputTraitsSel)?.takeUnretainedValue() as? NSObject { return secret(o) }
+    return false
+  }
+
   private func isInteractive(_ v: UIView) -> Bool {
     if v is UIControl { return true }
     let t = v.accessibilityTraits
@@ -409,6 +552,10 @@ final class IonBlinkWalk {
         walk(s, clip: childClip, unmasked: false, interactive: false, animated: anim, blocked: true)
         if over { return }
       }
+      return
+    }
+    if level < 0 {
+      walkOff(v, visible: visible, childClip: childClip, anim: anim)
       return
     }
     let unmaskedHere = unmasked || mark == 2
@@ -483,5 +630,116 @@ extension UIView {
   static func ionBlinkTokens(_ s: String?) -> [String] {
     guard let s = s, !s.isEmpty else { return [] }
     return s.lowercased().split(whereSeparator: { $0.isWhitespace }).map { String($0) }
+  }
+}
+
+
+final class IonBlinkSecretMemo {
+  let text: String
+  let secret: Bool
+  init(_ text: String, _ secret: Bool) {
+    self.text = text
+    self.secret = secret
+  }
+}
+
+/// Text that reads as a secret, for the `off` level: the web SDK's scrubSecrets (packages/shared/src/scrub.ts), as a
+/// yes or no for the whole text. API keys by their prefix, JWTs, long tokens (32+ letters and digits, both), card
+/// numbers (13 to 19 digits that pass Luhn, not written with a leading +, or grouped like a card being typed), IBANs and
+/// US SSNs. Emails and phone numbers are not secrets: they show, as on the web at `off`.
+enum IonBlinkSecret {
+  static func re(_ p: String) -> NSRegularExpression? { try? NSRegularExpression(pattern: p) }
+  static let keys = re("\\b(?:sk_(?:live|test)_|[rp]k_live_|ib_sk_|sk-(?:proj|ant)-|gh[opsu]_|github_pat_|xox[abpr]-|AKIA|AIza|ya29\\.)[\\w.-]{8,}")
+  static let jwt = re("\\beyJ[\\w-]{6,500}\\.[\\w-]{6,}\\.[\\w-]{6,}")
+  static let ssn = re("\\b\\d{3}-\\d{2}-\\d{4}\\b")
+  static let iban = re("\\b[A-Z]{2}\\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\\b")
+  static let digits = re("\\+?\\(?\\d[\\d\\s().-]{7,}\\d")
+  static let token = re("[A-Za-z0-9_-]{32,}")
+  static let typing = re("^[1-9]\\d{3}[ -]\\d{4}(\\d|[ -]\\d)")
+
+  static func hit(_ r: NSRegularExpression?, _ s: String, _ ns: NSString) -> Bool {
+    guard let r = r else { return false }
+    return r.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) != nil
+  }
+
+  static func luhn(_ d: [Int]) -> Bool {
+    var sum = 0
+    var alt = false
+    for n0 in d.reversed() {
+      var n = n0
+      if alt {
+        n *= 2
+        if n > 9 { n -= 9 }
+      }
+      sum += n
+      alt = !alt
+    }
+    return sum % 10 == 0
+  }
+
+  /// A run of digits and separators that is a card number, or the start of one being typed (scrub.ts digitRun without
+  /// phones).
+  static func cardRun(_ m: String) -> Bool {
+    let d = m.unicodeScalars.compactMap { $0.value >= 48 && $0.value <= 57 ? Int($0.value) - 48 : nil }
+    if d.count >= 13 && d.count <= 19 && luhn(d) && !m.hasPrefix("+") { return true }
+    if d.count >= 9, let t = typing { return t.firstMatch(in: m, range: NSRange(location: 0, length: (m as NSString).length)) != nil }
+    return false
+  }
+
+  /// Words in a text input's testID that name a secret (the web SDK's SECRET_TOKENS for an input's name and id, in
+  /// mask.ts): any part of a whole word, and `pin` as a whole word.
+  static let idTokens = ["pass", "pwd", "card", "ccnum", "cc-num", "cvc", "cvv", "iban", "ssn", "otp", "secret", "token"]
+  /// Phrases in a placeholder that name a secret field, and `pin`, `otp`, `cvc`, `cvv` as whole words.
+  static let placeholderPhrases = ["password", "passcode", "security code", "card number", "mm/yy", "mm / yy", "one-time code", "verification code"]
+  static let placeholderWords: Set<String> = ["pin", "otp", "cvc", "cvv", "2fa"]
+
+  static func named(id: String?, placeholder: String?) -> Bool {
+    if let id = id, !id.isEmpty {
+      for w in id.lowercased().split(whereSeparator: { $0.isWhitespace }) {
+        if w == "pin" || idTokens.contains(where: { w.contains($0) }) { return true }
+      }
+    }
+    if let p = placeholder?.lowercased(), !p.isEmpty {
+      if placeholderPhrases.contains(where: { p.contains($0) }) { return true }
+      let words = p.split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(String.init)
+      if words.contains(where: { placeholderWords.contains($0) }) { return true }
+    }
+    return false
+  }
+
+  static func text(_ s0: String?) -> Bool {
+    guard let s = s0, !s.isEmpty else { return false }
+    let ns = s as NSString
+    let n = ns.length
+    let digit = s.unicodeScalars.contains { $0.value >= 48 && $0.value <= 57 }
+    if !digit && n < 12 { return false }
+    if n >= 12 && hit(keys, s, ns) { return true }
+    if n >= 20 && hit(jwt, s, ns) { return true }
+    if digit {
+      if hit(ssn, s, ns) || hit(iban, s, ns) { return true }
+      if let r = digits {
+        var found = false
+        r.enumerateMatches(in: s, range: NSRange(location: 0, length: n)) { m, _, stop in
+          if let m = m, cardRun(ns.substring(with: m.range)) {
+            found = true
+            stop.pointee = true
+          }
+        }
+        if found { return true }
+      }
+    }
+    if n >= 32, let r = token {
+      var found = false
+      r.enumerateMatches(in: s, range: NSRange(location: 0, length: n)) { m, _, stop in
+        guard let m = m else { return }
+        let t = ns.substring(with: m.range)
+        if t.rangeOfCharacter(from: .decimalDigits) != nil && t.rangeOfCharacter(from: .letters) != nil {
+          found = true
+          stop.pointee = true
+        }
+      }
+      if found { return true }
+    }
+    return false
   }
 }

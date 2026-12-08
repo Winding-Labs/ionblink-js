@@ -31,7 +31,7 @@ import { createRage } from './rage'
 import { createRecorder, createSender, type Recorder, type ReplayNative, type ReplayStats, type Sender } from './replay'
 import { scrub, seg } from './scrub'
 
-export const VERSION = '0.1.3'
+export const VERSION = '0.1.4'
 export const DEFAULT_API = 'https://api.ionblink.com'
 /** A new session after 30 minutes without activity, and after 24 hours. */
 export const IDLE_MS = 30 * 60 * 1000
@@ -60,11 +60,12 @@ export interface Options {
   mode?: CaptureMode
   /** Session replay (masked screenshots; needs a development or store build, not Expo Go). `false` turns it off in this
    *  app. `mask` is the least this app masks: 'text' (all text, text inputs and images, as strict as PostHog's
-   *  defaults), 'controls' (text inside buttons and links stays visible) or 'inputs' (only text inputs, sensitive fields
-   *  and views marked no-capture; 'off' is the same on phones). The site's masking level in IonBlink can only make it
-   *  stricter. Without one, the site's level decides (`off` by default; 'text' if the site sends none). Text inputs, web
-   *  views, maps, video, GPU-drawn views, PDFs, native charts and SwiftUI / Jetpack Compose views are masked at every
-   *  level; at 'text', so is any other native view the SDK doesn't know. */
+   *  defaults), 'controls' (text inside buttons and links stays visible), 'inputs' (text inputs, sensitive fields, web
+   *  views, maps, video, GPU-drawn views, PDFs, native charts, SwiftUI / Jetpack Compose views and views marked
+   *  no-capture) or 'off' (the screen as people see it, what they type included: only password, one-time-code and card
+   *  fields, text that reads as an API key, token or card number, and views marked no-capture are hidden). The site's
+   *  masking level in IonBlink can only make it stricter. Without one, the site's level decides (`off` by default;
+   *  'text' if the site sends none). At 'text', any other native view the SDK doesn't know is masked too. */
   replay?: false | { mask?: MaskLevel }
   /** Treat every region as opt-in: 'basic' until consent() grants more. */
   requireConsent?: boolean
@@ -483,12 +484,29 @@ export function createClient(env: Env): IonBlinkClient {
   // Replay
   // -------------------------------------------------------------------------------------------------------------
 
-  /** The app's own level raised by the site's; without one, the site's level, and `text` until it's known. The native
-   *  side has no `off`: its lowest level, `inputs`, covers text inputs and what every level covers. */
+  /** The native module knows `off` (info().v 2, from 0.1.4). An older binary under newer JS (an over-the-air update
+   *  onto a build with 0.1.2 or 0.1.3's native code) reads `off` as `text`, so it gets `inputs`, as those versions did. */
+  let nativeOff: boolean | undefined
+  const offOk = (): boolean => {
+    if (nativeOff === undefined) {
+      nativeOff = false
+      try {
+        const i = env.replay && env.replay.info ? env.replay.info() : null
+        nativeOff = !!i && typeof i.v === 'number' && i.v >= 2
+      } catch (e) {
+        report('replay.info', e)
+      }
+    }
+    return nativeOff
+  }
+
+  /** The app's own level raised by the site's; without one, the site's level, and `text` until it's known. At `off`
+   *  the native side hides only secrets (password, one-time-code and card fields, text that reads as a key or a card
+   *  number) and marked views. */
   const replayMask = (): MaskLevel => {
     const own = o.replay && typeof o.replay === 'object' && LEVELS.indexOf(o.replay.mask as MaskLevel) >= 0 ? (o.replay.mask as MaskLevel) : undefined
     const l = levelOf(own, cfg ? cfg.replay.mask : undefined, 'text')
-    return l === 'off' ? 'inputs' : l
+    return l === 'off' && !offOk() ? 'inputs' : l
   }
 
   /** Why this session isn't recorded, or undefined when it is. Fails closed: no config, no replay. */

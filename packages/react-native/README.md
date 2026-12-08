@@ -176,14 +176,25 @@ player as web replays (they are rrweb events: one `<img>` per frame, PROTOCOL.md
 - **Needs a development or store build** (`npx expo run:ios`, EAS): the native module (`ios/`, `android/`) comes in by
   autolinking. In Expo Go, on the web and in apps without `expo-modules-core`, `state().replay` says `unsupported` and
   events go on as before. Adding it changes the app's native fingerprint once.
-- **Masked on the phone, at the site's masking level in IonBlink** unless the app sets its own floor. `off` (a site's
-  default) and `inputs` cover the fields and views below; `text` (the default when the site sends no level), as strict
-  as PostHog's defaults, also all text and images and any native view the SDK doesn't know (a leaf view other than a plain `View`: a library's custom drawing, a gradient, a
-  native control), since it can't tell what that view draws. Text inputs (password, one-time-code, card, email, phone,
-  name and address fields among them), web views, maps, video, GPU-drawn views (Skia), PDFs, native charts and
-  SwiftUI or Jetpack Compose views are masked at every level, and touches on password, code and card fields are never
-  recorded. Without an app level the site's masking level in IonBlink decides (`off`, the default, is `inputs` on a
-  phone); an app level is a floor the site's can only raise.
+- **Masked on the phone, at the site's masking level in IonBlink** unless the app sets its own floor. Without an app
+  level the site's masking level decides; an app level is a floor the site's can only raise.
+  - `off` (a site's default) shows the screen as people see it, what they type included. Hidden: password fields
+    (secure text entry, and a field that was one before a "show password" toggle), one-time-code and card fields (iOS
+    `textContentType`, Android input types and autofill hints, which React Native's `secureTextEntry`,
+    `textContentType` and `autoComplete` set), a text input whose `testID` or placeholder names a secret (`password`,
+    `cvc`, `otp`, `pin`…, as the web SDK reads an input's name), Stripe's card fields, a web view while a password or
+    code field in it has the keyboard, text that reads as an API key, a token, a card number, an IBAN or a US SSN (the
+    web SDK's rules), `<IonBlinkMask>` and marked views, and screens under `pauseReplay()`. Plain text inputs,
+    text, images, web views, maps, video and other native views show as drawn (a GPU-drawn view such as Skia may come
+    out black: the screenshot can't read it). The keyboard is never in a frame.
+  - `inputs` also masks every text input (email, phone, name and address fields among them), web views, maps, video,
+    GPU-drawn views (Skia), PDFs, native charts and SwiftUI or Jetpack Compose views; `controls` and `text` (the
+    default when the site sends no level, as strict as PostHog's defaults) mask those too.
+  - `text` also masks all text and images and any native view the SDK doesn't know (a leaf view other than a plain
+    `View`: a library's custom drawing, a gradient, a native control), since it can't tell what that view draws;
+    `controls` is `text` with the text inside buttons and links left readable.
+
+  Touches on password, code and card fields are never recorded, at any level.
 
   ```tsx
   import { IonBlinkMask, IonBlinkUnmask } from 'ionblink-react-native'
@@ -195,12 +206,12 @@ player as web replays (they are rrweb events: one `<img>` per frame, PROTOCOL.md
   A touch that starts on an `<IonBlinkMask>` never leaves the phone: no `$tap`, no `$rage_tap`, no touch in the
   replay, in any of its phases. Your own `onTouch*` handlers on it still run.
 
-  `<IonBlinkMask>` covers everything inside it, children that overflow it or are absolutely positioned included.
-  `<IonBlinkUnmask>` shows only plain text and images: text inputs, sensitive fields, web views, maps, video and
-  GPU-drawn views inside it stay masked.
+  `<IonBlinkMask>` covers everything inside it, children that overflow it or are absolutely positioned included, at
+  every level, `off` too. `<IonBlinkUnmask>` shows only plain text and images: text inputs, sensitive fields, web
+  views, maps, video and GPU-drawn views inside it stay masked (at `off` there is nothing more to show).
 
   `options.replay: { mask: 'controls' }` shows text inside buttons and links; `'inputs'` shows text and images and
-  masks only fields. `options.replay: false` or `mode: 'full'` turns replay off in this app. PostHog's
+  masks fields and the views above. `options.replay: false` or `mode: 'full'` turns replay off in this app. PostHog's
   `ph-no-capture` and `ph-no-mask` marks are honoured too. A mark is a whole word of the `testID` (`testID="card
   ph-no-capture"` works, `testID="my-ph-no-capture-view"` doesn't); `ionblink-no-capture` and `ph-no-capture` also
   count in an `accessibilityLabel`, as PostHog reads them, but an unmask is read from the `testID` only.

@@ -41,8 +41,10 @@ setup screen. Otherwise:
 8. **Check it.** Run the app, open a page, and look at the console: with `debug` on (default on localhost) the SDK
    logs what it sends, and any problem (a wrong key, a CSP block, an origin IonBlink doesn't know) says what to fix.
    In the Network tab, `POST …/v1/batch` should answer 202.
-9. **Never** send passwords, tokens, or what people type as event properties. Password, card, email, phone and code
-   fields are never recorded; mark anything else private with `data-ib-mask` (or `data-ib-block`). Name custom events as "Object Action" (`Report Exported`) with a few useful props.
+9. **Never** send passwords, tokens, or what people type as event properties. Password, card and code fields are never
+   recorded; at the site's default masking level (`off`) replays show everything else as people see it, what they type
+   included. Mark anything else private with `data-ib-mask` (or `data-ib-block`) on the web, `<IonBlinkMask>` in React
+   Native. Name custom events as "Object Action" (`Report Exported`) with a few useful props.
 
 ## Part 2: work on this repository
 
