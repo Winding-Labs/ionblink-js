@@ -60,6 +60,6 @@ describe('native modules', () => {
     expect(swift).toContain('["v": 2,')
     expect(kotlin).toContain('mapOf("v" to 2,')
     expect(swift).toContain('let level = o.mask == "off" ? -1 : o.mask == "inputs" ? 0 : o.mask == "controls" ? 1 : 2')
-    expect(kotlin).toContain('val asked = when (o.mask) { "off" -> -1; "inputs" -> 0; "controls" -> 1; else -> 2 }')
+    expect(kotlin).toContain('val level = when (o.mask) { "off" -> -1; "inputs" -> 0; "controls" -> 1; else -> 2 }')
   })
 })

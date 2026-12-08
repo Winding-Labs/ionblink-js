@@ -17,9 +17,9 @@ needs a new store build. Under an older build's native code (an over-the-air upd
   - a text input named for a secret, as the web SDK reads an input's name and id: its `testID` holds `pass`, `pwd`,
     `card`, `cvc`, `cvv`, `otp`, `iban`, `ssn`, `secret`, `token` (or is `pin`), or its placeholder says password,
     passcode, PIN, CVC, security code, card number, MM/YY, one-time or verification code;
-  - Stripe's card fields (iOS `STP…` and `Stripe…` text fields, Android `com.stripe.…` ones), which may carry no
-    content type; on Android, Stripe's own activities (the payment sheet, 3-D Secure, drawn with Jetpack Compose) are
-    captured at `inputs`;
+  - Stripe's card fields, which may carry no content type: on iOS every text field inside a Stripe view (`STP…`,
+    `Stripe…`: the card field, the payment sheet), on Android Stripe's `com.stripe.…` fields (its payment sheet is an
+    activity of its own, which replay never captures);
   - a web view (or, on Android, a Jetpack Compose view) while a field in it has the keyboard: on iOS only a password,
     one-time-code or card field, as WebKit reports it; on Android any field, since a web view doesn't say which;
   - text that reads as an API key, a JWT, a long token, a card number, an IBAN or a US SSN, in a label, React Native

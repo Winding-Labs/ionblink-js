@@ -137,11 +137,8 @@ class IonBlinkReplayModule : Module() {
     val w = root.width
     val h = root.height
     if (w < 1 || h < 1 || !root.isShown) return promise.resolve(null)
-    // an unknown level is `text`: a newer JS's level masks as much as this module can. Stripe's own activities (the
-    // payment sheet, 3-D Secure) draw card fields with Jetpack Compose, whose fields the walk can't read: at `off` they
-    // are captured at `inputs`, so Compose and every text input in them stay masked.
-    val asked = when (o.mask) { "off" -> -1; "inputs" -> 0; "controls" -> 1; else -> 2 }
-    val level = if (asked < 0 && activity.javaClass.name.startsWith("com.stripe.")) 0 else asked
+    // an unknown level is `text`: a newer JS's level masks as much as this module can
+    val level = when (o.mask) { "off" -> -1; "inputs" -> 0; "controls" -> 1; else -> 2 }
     // touches reach JS relative to React Native's root view (pageX, pageY), which fills android.R.id.content; the
     // walk's rects are window pixels, so noTouch rects are moved into the content view's coordinates
     val content: View? = activity.findViewById(android.R.id.content)
@@ -392,10 +389,10 @@ class IonBlinkReplayModule : Module() {
         if (secret || secretText(e, e.text)) add(v, secret)
         return
       }
-      if (v is WebView || v.javaClass.name.contains("AndroidComposeView")) {
+      if ((v is WebView || v.javaClass.name.contains("AndroidComposeView")) && v.hasFocus() && v.onCheckIsTextEditor()) {
         // shown as drawn, but while a field in it has the keyboard, masked with its touches: neither says whether the
-        // field is a password (a password's last typed character shows for a moment). Nothing of the app's sits inside.
-        if (v.hasFocus() && v.onCheckIsTextEditor()) add(v, true)
+        // field is a password (a password's last typed character shows for a moment)
+        add(v, true)
         return
       }
       if (isText(v) && secretText(v, textOf(v))) {

@@ -229,6 +229,8 @@ final class IonBlinkWalk {
   /// masked content is moving (an animation or a scroll): the pixels can't be matched to these rects
   var moving = false
   var classes: [String: Int]?
+  /// how many of Stripe's views the `off` walk is inside
+  var payDepth = 0
   /// debug: the class and rect of each mask over a quarter of the window ("Class WxH@x,y"), so a screen that comes out
   /// all grey says why
   var big: [String]?
@@ -239,6 +241,8 @@ final class IonBlinkWalk {
   /// the view newer React Native draws a paragraph's text in, inside RCTParagraphComponentView
   static let paragraphText: AnyClass? = NSClassFromString("RCTParagraphTextView")
   static let svg: AnyClass? = NSClassFromString("RNSVGSvgView")
+  /// React Native's multiline TextInput, whose `placeholder` is an NSString property
+  static let rnTextView: AnyClass? = NSClassFromString("RCTUITextView")
   /// Views that draw what we can't see into: maps, video, payment sheets, platform web views, the snapshot and portal
   /// views UIKit shows other views' pixels through during transitions, remote views (another process draws them:
   /// system pickers and sheets), PDFs and native charts (DGCharts). (SwiftUI's hosting views: maskHosted.) Masked at every level, matched by class name. So is any view whose layer the GPU or a media pipeline
@@ -422,6 +426,11 @@ final class IonBlinkWalk {
   /// every view is walked into (a marked view or a secret field can sit anywhere, inside a web view's or a hosting
   /// view's subviews too).
   private func walkOff(_ v: UIView, visible: CGRect, childClip: CGRect, anim: Bool) {
+    // inside one of Stripe's views (a card field, the payment sheet in the app's window) every text field is a secret
+    let n = NSStringFromClass(type(of: v))
+    let pay = n.hasPrefix("STP") || n.hasPrefix("Stripe")
+    if pay { payDepth += 1 }
+    defer { if pay { payDepth -= 1 } }
     if let f = v as? UITextField {
       let secret = secretField(f, secure: f.isSecureTextEntry, type: f.textContentType) || namedSecret(f, placeholder: f.placeholder)
       if secret || secretText(f, f.text) { add(visible, touch: secret, by: v) }
@@ -429,7 +438,7 @@ final class IonBlinkWalk {
     }
     if let t = v as? UITextView {
       let secret = secretField(t, secure: t.isSecureTextEntry, type: t.textContentType)
-        || (t.isEditable && namedSecret(t, placeholder: IonBlinkWalk.string(t, IonBlinkWalk.placeholderSel)))
+        || (t.isEditable && namedSecret(t, placeholder: isA(t, IonBlinkWalk.rnTextView) ? IonBlinkWalk.string(t, IonBlinkWalk.placeholderSel) : nil))
       if secret || secretText(t, t.text) {
         add(visible, touch: secret, by: v)
         return
@@ -450,24 +459,23 @@ final class IonBlinkWalk {
     }
   }
 
-  /// The last secret-text answer for a view and the text it was for: a text is read again each look, but the patterns
-  /// run only when it changed. Weak keys, main thread only.
-  static let secretMemo = NSMapTable<UIView, IonBlinkSecretMemo>.weakToStrongObjects()
+  /// The key of the last secret-text answer a view keeps (an associated object, so it goes with the view): a text is
+  /// read again each look, but the patterns run only when it changed. Main thread only.
+  static var memoKey: UInt8 = 0
 
   private func secretText(_ v: UIView, _ s: String?) -> Bool {
     guard let s = s, !s.isEmpty else { return false }
-    if let m = IonBlinkWalk.secretMemo.object(forKey: v), m.text == s { return m.secret }
+    if let m = objc_getAssociatedObject(v, &IonBlinkWalk.memoKey) as? IonBlinkSecretMemo, m.text == s { return m.secret }
     let secret = IonBlinkSecret.text(s)
-    IonBlinkWalk.secretMemo.setObject(IonBlinkSecretMemo(s, secret), forKey: v)
+    objc_setAssociatedObject(v, &IonBlinkWalk.memoKey, IonBlinkSecretMemo(s, secret), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     return secret
   }
 
   /// A text input named for a secret, as the web SDK reads an input's name and id: its testID (React Native sets it as
-  /// the field's accessibilityIdentifier) or its placeholder (`IonBlinkSecret.named`), or a text field of Stripe's
-  /// (card, CVC and expiry fields that may carry no content type).
+  /// the field's accessibilityIdentifier) or its placeholder (`IonBlinkSecret.named`), or any text field in one of
+  /// Stripe's views (card, CVC and expiry fields that may carry no content type).
   private func namedSecret(_ v: UIView, placeholder: String?) -> Bool {
-    let n = NSStringFromClass(type(of: v))
-    if n.hasPrefix("STP") || n.hasPrefix("Stripe") { return true }
+    if payDepth > 0 { return true }
     return IonBlinkSecret.named(id: v.accessibilityIdentifier, placeholder: placeholder)
   }
 
