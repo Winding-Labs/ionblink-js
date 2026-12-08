@@ -3,12 +3,21 @@
 //
 // One capture:
 //   1. on the main thread, walk the window's views and collect mask rects (window pixels) by the level JS asks for:
+//        off        the screen as people see it, what they type included. Only secrets: password fields (input types
+//                   textPassword, numberPassword, textVisiblePassword, textWebPassword, a password transformation, or
+//                   a field once seen as one: a "show password" toggle), fields whose autofill hints name a password,
+//                   a one-time code or a card (number, security code, expiry; gift cards too), text that reads as an
+//                   API key, a JWT, a long token, a card number (Luhn), an IBAN or a US SSN (Secret.text, the web
+//                   SDK's scrubSecrets) in a TextView or a text input, and views marked `ionblink-no-capture` (or
+//                   `ph-no-capture`) as below. Plain text inputs, text, images, web views, maps, video, surfaces,
+//                   Compose and unknown views show as drawn (a surface may come out black: PixelCopy of the window
+//                   doesn't always hold it). Touches on secret fields are dropped.
 //        always     every text input (EditText: TextInput; password, card and code fields drop their touches too), web
 //                   views, maps, video and other surfaces, Jetpack Compose, PDFs and native charts (MPAndroidChart),
 //                   and views marked `ionblink-no-capture` (or PostHog's `ph-no-capture`) with everything below them:
 //                   each descendant's own rect is masked too, so children that overflow a wrapper (or sit anywhere,
 //                   absolutely positioned) are covered, and touches on any of them are dropped
-//        inputs     nothing more
+//        inputs     nothing more (the lowest level but `off`)
 //        controls   + all text except text inside a clickable view, + all images
 //        text       + all text and all images (the default: as strict as PostHog's maskAllTextInputs + maskAllImages),
 //                   + every other leaf view (no children) whose class isn't on the short known-safe list (SAFE_LEAVES):
@@ -108,7 +117,8 @@ class IonBlinkReplayModule : Module() {
     Name("IonBlinkReplay")
 
     Function("info") {
-      mapOf("v" to 1, "format" to "webp", "platform" to "android", "api" to Build.VERSION.SDK_INT)
+      // v 2: knows the `off` level (0.1.4); JS sends `inputs` for `off` to v 1
+      mapOf("v" to 2, "format" to "webp", "platform" to "android", "api" to Build.VERSION.SDK_INT)
     }
 
     AsyncFunction("capture") { o: IonBlinkCaptureOptions, promise: Promise ->
@@ -127,7 +137,8 @@ class IonBlinkReplayModule : Module() {
     val w = root.width
     val h = root.height
     if (w < 1 || h < 1 || !root.isShown) return promise.resolve(null)
-    val level = when (o.mask) { "inputs" -> 0; "controls" -> 1; else -> 2 }
+    // an unknown level is `text`: a newer JS's level masks as much as this module can
+    val level = when (o.mask) { "off" -> -1; "inputs" -> 0; "controls" -> 1; else -> 2 }
     // touches reach JS relative to React Native's root view (pageX, pageY), which fills android.R.id.content; the
     // walk's rects are window pixels, so noTouch rects are moved into the content view's coordinates
     val content: View? = activity.findViewById(android.R.id.content)
@@ -316,6 +327,53 @@ class IonBlinkReplayModule : Module() {
       return hints?.any { h -> NO_TOUCH_HINTS.any { h.contains(it, ignoreCase = true) } } == true
     }
 
+    /** The `off` level: a password field (now or once), or one whose autofill hints name a password, a one-time code or
+     *  a card. */
+    private fun secretField(e: TextView): Boolean {
+      if (isPassword(e)) {
+        WAS_PASSWORD.add(e)
+        return true
+      }
+      if (WAS_PASSWORD.contains(e)) return true
+      val hints = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) e.autofillHints else null
+      return hints?.any { h -> SECRET_HINTS.any { h.contains(it, ignoreCase = true) } } == true
+    }
+
+    /** The text a text view shows: a TextView's, or React Native's newer PreparedLayoutTextView's (`getText()`, read by
+     *  reflection: the class is internal to React Native). */
+    private fun textOf(v: View): CharSequence? {
+      if (v is TextView) return v.text
+      if (!v.javaClass.simpleName.contains("PreparedLayoutText")) return null
+      return try {
+        val c = v.javaClass
+        if (!TEXT_GETTERS.containsKey(c)) TEXT_GETTERS[c] = try { c.getMethod("getText") } catch (e: Exception) { null }
+        TEXT_GETTERS[c]?.invoke(v) as? CharSequence
+      } catch (e: Exception) {
+        null
+      }
+    }
+
+    /** The `off` level's walk: only secrets are masked (secret fields, secret text); everything else shows as drawn, and
+     *  every view is walked into (a marked view or a secret field can sit anywhere). */
+    private fun walkOff(v: View) {
+      if (v is EditText || (v is TextView && v.isTextSelectable && v.onCheckIsTextEditor())) {
+        val e = v as TextView
+        val secret = secretField(e)
+        if (secret || Secret.text(e.text)) add(v, secret)
+        return
+      }
+      if (isText(v) && Secret.text(textOf(v))) {
+        add(v)
+        return
+      }
+      if (v is ViewGroup) {
+        for (i in 0 until v.childCount) {
+          walk(v.getChildAt(i) ?: continue, false, false, false)
+          if (over) return
+        }
+      }
+    }
+
     private fun isText(v: View): Boolean {
       if (v is TextView) return true
       val n = v.javaClass.simpleName
@@ -358,6 +416,7 @@ class IonBlinkReplayModule : Module() {
         }
         return
       }
+      if (level < 0) return walkOff(v)
       val here = unmasked || m == 2
       if (v is EditText || (v is TextView && v.isTextSelectable && v.onCheckIsTextEditor())) {
         // every text input at every level, under an unmask too; password, card and code fields drop their touches
@@ -411,7 +470,69 @@ class IonBlinkReplayModule : Module() {
        *  draws, unless it provably draws nothing (drawsNothing). */
       val SAFE_LEAVES = setOf("android.view.View", "com.facebook.react.views.view.ReactViewGroup", "com.facebook.react.views.debuggingoverlay.DebuggingOverlay")
       val NO_TOUCH_HINTS = listOf("password", "creditCard", "smsOTPCode", "otp")
+      /** Autofill hints of the fields `off` masks (contains, any case): passwords (newPassword too), one-time codes
+       *  (smsOTPCode, emailOTPCode, 2faAppOTPCode), card fields (creditCardNumber, creditCardSecurityCode,
+       *  creditCardExpiration…) and gift cards. */
+      val SECRET_HINTS = listOf("password", "otp", "creditCard", "giftCard")
+      /** Text views seen as password fields: a "show password" toggle makes the password plain text, so at `off` such a
+       *  field stays masked. Weak, main thread only. */
+      val WAS_PASSWORD: MutableSet<View> = java.util.Collections.newSetFromMap(java.util.WeakHashMap<View, Boolean>())
+      /** getText() of view classes that aren't TextViews (PreparedLayoutTextView), or null when there is none. */
+      val TEXT_GETTERS = HashMap<Class<*>, java.lang.reflect.Method?>()
       val WHITESPACE = Regex("\\s+")
     }
+  }
+}
+
+/** Text that reads as a secret, for the `off` level: the web SDK's scrubSecrets (packages/shared/src/scrub.ts), as a yes
+ *  or no for the whole text. API keys by their prefix, JWTs, long tokens (32+ letters and digits, both), card numbers
+ *  (13 to 19 digits that pass Luhn, not written with a leading +, or grouped like a card being typed), IBANs and US
+ *  SSNs. Emails and phone numbers are not secrets: they show, as on the web at `off`. */
+internal object Secret {
+  private val KEYS = Regex("\\b(?:sk_(?:live|test)_|[rp]k_live_|ib_sk_|sk-(?:proj|ant)-|gh[opsu]_|github_pat_|xox[abpr]-|AKIA|AIza|ya29\\.)[\\w.-]{8,}")
+  private val JWT = Regex("\\beyJ[\\w-]{6,500}\\.[\\w-]{6,}\\.[\\w-]{6,}")
+  private val SSN = Regex("\\b\\d{3}-\\d{2}-\\d{4}\\b")
+  private val IBAN = Regex("\\b[A-Z]{2}\\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\\b")
+  private val DIGITS = Regex("\\+?\\(?\\d[\\d\\s().-]{7,}\\d")
+  private val TOKEN = Regex("[A-Za-z0-9_-]{32,}")
+  private val TYPING = Regex("^[1-9]\\d{3}[ -]\\d{4}(\\d|[ -]\\d)")
+
+  private fun luhn(d: String): Boolean {
+    var sum = 0
+    var alt = false
+    for (i in d.length - 1 downTo 0) {
+      var n = d[i] - '0'
+      if (alt) {
+        n *= 2
+        if (n > 9) n -= 9
+      }
+      sum += n
+      alt = !alt
+    }
+    return sum % 10 == 0
+  }
+
+  /** A run of digits and separators that is a card number, or the start of one being typed (scrub.ts digitRun without
+   *  phones). */
+  private fun cardRun(m: String): Boolean {
+    val d = m.filter { it in '0'..'9' }
+    if (d.length in 13..19 && luhn(d) && !m.startsWith("+")) return true
+    return d.length >= 9 && TYPING.containsMatchIn(m)
+  }
+
+  fun text(cs: CharSequence?): Boolean {
+    if (cs == null || cs.isEmpty()) return false
+    val s = cs.toString()
+    val n = s.length
+    val digit = s.any { it in '0'..'9' }
+    if (!digit && n < 12) return false
+    if (n >= 12 && KEYS.containsMatchIn(s)) return true
+    if (n >= 20 && JWT.containsMatchIn(s)) return true
+    if (digit) {
+      if (SSN.containsMatchIn(s) || IBAN.containsMatchIn(s)) return true
+      if (DIGITS.findAll(s).any { cardRun(it.value) }) return true
+    }
+    if (n >= 32 && TOKEN.findAll(s).any { t -> t.value.any { it in '0'..'9' } && t.value.any { it.isLetter() } }) return true
+    return false
   }
 }

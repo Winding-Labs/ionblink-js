@@ -1,7 +1,29 @@
 # Changelog: ionblink-react-native
 
-## Unreleased
+## 0.1.4 - 2026-12-08
 
+**Changes the native module** (`ios/`, `android/`): an app that updates to 0.1.4 changes its native fingerprint and
+needs a new store build. Under an older build's native code (an over-the-air update of the JS alone) `off` stays
+`inputs`, as in 0.1.3.
+
+- At masking level `off` (a site's default), phone replays hide only secrets, as the web SDK does since ionblink-js
+  0.1.17. Frames show the screen as people see it: what they type into plain text inputs (a chat box, a to-do, a
+  search), text, images, web views, maps, video and other native views. Hidden at `off`:
+  - password fields: iOS secure text entry, Android password input types (`textPassword`, `numberPassword`,
+    `textVisiblePassword`, `textWebPassword`), and a field that was one before a "show password" toggle made it plain;
+  - one-time-code and card fields: iOS `textContentType` password, new password, one-time code and every credit card
+    type; Android autofill hints for passwords, one-time codes, card numbers, security codes, expiry dates and gift
+    cards (React Native's `secureTextEntry`, `textContentType` and `autoComplete` set these);
+  - text that reads as an API key, a JWT, a long token, a card number, an IBAN or a US SSN, in a label, React Native
+    text or a text input (the web SDK's `scrubSecrets` rules; emails and phone numbers show, as on the web);
+  - `<IonBlinkMask>` and views marked `ionblink-no-capture` or `ph-no-capture`, as before, and `pauseReplay()`.
+
+  Touches on password, code and card fields are still dropped. GPU-drawn views (Skia, video surfaces) may come out
+  black where the screenshot can't read them. The "no frame from stale pixels" rule (`settling`) holds at `off` too.
+  The levels `inputs`, `controls` and `text` mask exactly as in 0.1.3, and an app's own `replay.mask` is still a floor
+  the site's level can only raise. `state().replay.mask` and the replay's `ib.mobile` mark now say `off` (they said
+  `inputs`).
+- The native modules' `info()` reports `v: 2` (they know `off`); the JS sends `off` only to those.
 - Wire protocol: `ReplayOffReason` gains `consent` and `gpc` (sent by ionblink-js 0.1.15). The phone SDK doesn't send
   them yet.
 
