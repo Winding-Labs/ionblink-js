@@ -423,18 +423,24 @@ final class IonBlinkWalk {
   /// view's subviews too).
   private func walkOff(_ v: UIView, visible: CGRect, childClip: CGRect, anim: Bool) {
     if let f = v as? UITextField {
-      let secret = secretField(f, secure: f.isSecureTextEntry, type: f.textContentType)
-      if secret || IonBlinkSecret.text(f.text) { add(visible, touch: secret, by: v) }
+      let secret = secretField(f, secure: f.isSecureTextEntry, type: f.textContentType) || namedSecret(f, placeholder: f.placeholder)
+      if secret || secretText(f, f.text) { add(visible, touch: secret, by: v) }
       return
     }
     if let t = v as? UITextView {
       let secret = secretField(t, secure: t.isSecureTextEntry, type: t.textContentType)
-      if secret || IonBlinkSecret.text(t.text) {
+        || (t.isEditable && namedSecret(t, placeholder: IonBlinkWalk.string(t, IonBlinkWalk.placeholderSel)))
+      if secret || secretText(t, t.text) {
         add(visible, touch: secret, by: v)
         return
       }
       if t.isEditable { return } // a text input: its own subviews are its caret and placeholder
-    } else if isText(v) && IonBlinkSecret.text(textOf(v)) {
+    } else if let w = v as? WKWebView {
+      // shown as drawn, but while a password, one-time-code or card field in it has the keyboard, masked: the field's
+      // last typed character shows for a moment. Nothing of the app's can sit inside, so it isn't walked into.
+      if IonBlinkWalk.webSecretFocus(w) { add(visible, touch: true, by: v) }
+      return
+    } else if isText(v) && secretText(v, textOf(v)) {
       add(visible, by: v)
       return
     }
@@ -442,6 +448,55 @@ final class IonBlinkWalk {
       walk(s, clip: childClip, unmasked: false, interactive: false, animated: anim, blocked: false)
       if over { return }
     }
+  }
+
+  /// The last secret-text answer for a view and the text it was for: a text is read again each look, but the patterns
+  /// run only when it changed. Weak keys, main thread only.
+  static let secretMemo = NSMapTable<UIView, IonBlinkSecretMemo>.weakToStrongObjects()
+
+  private func secretText(_ v: UIView, _ s: String?) -> Bool {
+    guard let s = s, !s.isEmpty else { return false }
+    if let m = IonBlinkWalk.secretMemo.object(forKey: v), m.text == s { return m.secret }
+    let secret = IonBlinkSecret.text(s)
+    IonBlinkWalk.secretMemo.setObject(IonBlinkSecretMemo(s, secret), forKey: v)
+    return secret
+  }
+
+  /// A text input named for a secret, as the web SDK reads an input's name and id: its testID (React Native sets it as
+  /// the field's accessibilityIdentifier) or its placeholder (`IonBlinkSecret.named`), or a text field of Stripe's
+  /// (card, CVC and expiry fields that may carry no content type).
+  private func namedSecret(_ v: UIView, placeholder: String?) -> Bool {
+    let n = NSStringFromClass(type(of: v))
+    if n.hasPrefix("STP") || n.hasPrefix("Stripe") { return true }
+    return IonBlinkSecret.named(id: v.accessibilityIdentifier, placeholder: placeholder)
+  }
+
+  static let placeholderSel = NSSelectorFromString("placeholder")
+  static let textInputTraitsSel = NSSelectorFromString("textInputTraits")
+
+  /// An NSString property read through a selector, when the view has one (React Native's multiline input has a
+  /// placeholder; UITextView doesn't).
+  static func string(_ o: NSObject, _ sel: Selector) -> String? {
+    guard o.responds(to: sel) else { return nil }
+    return o.perform(sel)?.takeUnretainedValue() as? String
+  }
+
+  /// The web view's focused field is a password, one-time-code or card field: WebKit's content view is the first
+  /// responder and says so through its text input traits (its own, or the private `textInputTraits` object it keeps for
+  /// the focused element). Unknown: false (the web view shows as drawn).
+  static func webSecretFocus(_ w: WKWebView) -> Bool {
+    guard let c = w.scrollView.subviews.first(where: { NSStringFromClass(type(of: $0)).contains("WKContentView") }), c.isFirstResponder else {
+      return false
+    }
+    func secret(_ o: NSObject) -> Bool {
+      guard let t = o as? UITextInputTraits else { return false }
+      if t.isSecureTextEntry == true { return true }
+      if let ct = t.textContentType, let type = ct { return secretTypes.contains(type) }
+      return false
+    }
+    if secret(c) { return true }
+    if c.responds(to: textInputTraitsSel), let o = c.perform(textInputTraitsSel)?.takeUnretainedValue() as? NSObject { return secret(o) }
+    return false
   }
 
   private func isInteractive(_ v: UIView) -> Bool {
@@ -571,6 +626,15 @@ extension UIView {
 }
 
 
+final class IonBlinkSecretMemo {
+  let text: String
+  let secret: Bool
+  init(_ text: String, _ secret: Bool) {
+    self.text = text
+    self.secret = secret
+  }
+}
+
 /// Text that reads as a secret, for the `off` level: the web SDK's scrubSecrets (packages/shared/src/scrub.ts), as a
 /// yes or no for the whole text. API keys by their prefix, JWTs, long tokens (32+ letters and digits, both), card
 /// numbers (13 to 19 digits that pass Luhn, not written with a leading +, or grouped like a card being typed), IBANs and
@@ -611,6 +675,27 @@ enum IonBlinkSecret {
     let d = m.unicodeScalars.compactMap { $0.value >= 48 && $0.value <= 57 ? Int($0.value) - 48 : nil }
     if d.count >= 13 && d.count <= 19 && luhn(d) && !m.hasPrefix("+") { return true }
     if d.count >= 9, let t = typing { return t.firstMatch(in: m, range: NSRange(location: 0, length: (m as NSString).length)) != nil }
+    return false
+  }
+
+  /// Words in a text input's testID that name a secret (the web SDK's SECRET_TOKENS for an input's name and id, in
+  /// mask.ts): any part of a whole word, and `pin` as a whole word.
+  static let idTokens = ["pass", "pwd", "card", "ccnum", "cc-num", "cvc", "cvv", "iban", "ssn", "otp", "secret", "token"]
+  /// Phrases in a placeholder that name a secret field, and `pin`, `otp`, `cvc`, `cvv` as whole words.
+  static let placeholderPhrases = ["password", "passcode", "security code", "card number", "mm/yy", "mm / yy", "one-time code", "verification code"]
+  static let placeholderWords: Set<String> = ["pin", "otp", "cvc", "cvv", "2fa"]
+
+  static func named(id: String?, placeholder: String?) -> Bool {
+    if let id = id, !id.isEmpty {
+      for w in id.lowercased().split(whereSeparator: { $0.isWhitespace }) {
+        if w == "pin" || idTokens.contains(where: { w.contains($0) }) { return true }
+      }
+    }
+    if let p = placeholder?.lowercased(), !p.isEmpty {
+      if placeholderPhrases.contains(where: { p.contains($0) }) { return true }
+      let words = p.split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(String.init)
+      if words.contains(where: { placeholderWords.contains($0) }) { return true }
+    }
     return false
   }
 

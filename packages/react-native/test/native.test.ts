@@ -44,10 +44,22 @@ describe('native modules', () => {
     }
   })
 
+  test("the off level's testID words for a secret field are the web SDK's name and id words (SECRET_TOKENS)", () => {
+    const web = readFileSync(join(root, '..', 'browser', 'src', 'mask.ts'), 'utf8').match(/const SECRET_TOKENS = (\[[^\]]*\])/)![1]!
+    /** A Swift array literal, or the arguments of a Kotlin listOf / setOf, as strings. */
+    const strings = (src: string, re: RegExp): string[] => JSON.parse('[' + src.match(re)![1]!.replace(/^\[|\]$/g, '').replace(/'/g, '"') + ']') as string[]
+    const want = strings(web, /(.*)/)
+    expect(strings(swift, /static let idTokens = (\[[^\]]*\])/)).toEqual(want)
+    expect(strings(kotlin, /private val ID_TOKENS = listOf\(([^)]*)\)/)).toEqual(want)
+    // the placeholder phrases and words are the same on both
+    expect(strings(swift, /static let placeholderPhrases = (\[[^\]]*\])/)).toEqual(strings(kotlin, /private val PLACEHOLDER_PHRASES = listOf\(([^)]*)\)/))
+    expect(strings(swift, /static let placeholderWords: Set<String> = (\[[^\]]*\])/)).toEqual(strings(kotlin, /private val PLACEHOLDER_WORDS = setOf\(([^)]*)\)/))
+  })
+
   test("both report info v 2 (they know off) and read off as their lowest level, an unknown level as text", () => {
     expect(swift).toContain('["v": 2,')
     expect(kotlin).toContain('mapOf("v" to 2,')
     expect(swift).toContain('let level = o.mask == "off" ? -1 : o.mask == "inputs" ? 0 : o.mask == "controls" ? 1 : 2')
-    expect(kotlin).toContain('val level = when (o.mask) { "off" -> -1; "inputs" -> 0; "controls" -> 1; else -> 2 }')
+    expect(kotlin).toContain('val asked = when (o.mask) { "off" -> -1; "inputs" -> 0; "controls" -> 1; else -> 2 }')
   })
 })

@@ -181,8 +181,10 @@ player as web replays (they are rrweb events: one `<img>` per frame, PROTOCOL.md
   - `off` (a site's default) shows the screen as people see it, what they type included. Hidden: password fields
     (secure text entry, and a field that was one before a "show password" toggle), one-time-code and card fields (iOS
     `textContentType`, Android input types and autofill hints, which React Native's `secureTextEntry`,
-    `textContentType` and `autoComplete` set), text that reads as an API key, a token, a card number, an IBAN or a US
-    SSN (the web SDK's rules), `<IonBlinkMask>` and marked views, and screens under `pauseReplay()`. Plain text inputs,
+    `textContentType` and `autoComplete` set), a text input whose `testID` or placeholder names a secret (`password`,
+    `cvc`, `otp`, `pin`…, as the web SDK reads an input's name), Stripe's card fields, a web view while a password or
+    code field in it has the keyboard, text that reads as an API key, a token, a card number, an IBAN or a US SSN (the
+    web SDK's rules), `<IonBlinkMask>` and marked views, and screens under `pauseReplay()`. Plain text inputs,
     text, images, web views, maps, video and other native views show as drawn (a GPU-drawn view such as Skia may come
     out black: the screenshot can't read it). The keyboard is never in a frame.
   - `inputs` also masks every text input (email, phone, name and address fields among them), web views, maps, video,

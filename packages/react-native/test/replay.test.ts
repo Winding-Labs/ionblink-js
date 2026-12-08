@@ -47,6 +47,13 @@ describe('replay', () => {
     await q.advance(3000)
     expect(q.c.state().replay.mask).toBe('controls')
     expect(m.masks.length > 0 && m.masks.every((x) => x === 'controls')).toBe(true)
+    // the app's own `inputs` stays when the site says off
+    const j = native()
+    const t = phone({ replay: j, config: off, options: { replay: { mask: 'inputs' } } })
+    await t.settle()
+    await t.advance(3000)
+    expect(t.c.state().replay.mask).toBe('inputs')
+    expect(j.masks.length > 0 && j.masks.every((x) => x === 'inputs')).toBe(true)
     // the app's own `off` is raised by the site's level, never the other way round
     const k = native()
     const r = phone({ replay: k, config: { ...off, replay: { sample: 1, mask: 'text' as const } }, options: { replay: { mask: 'off' } } })

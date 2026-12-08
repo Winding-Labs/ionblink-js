@@ -4,12 +4,14 @@ plugins {
 }
 
 group = 'com.ionblink'
-version = '0.1.2'
+version = '0.1.4'
 
 android {
   namespace "com.ionblink.reactnative"
   defaultConfig {
     versionCode 1
-    versionName '0.1.2'
+    versionName '0.1.4'
+    // keeps what the replay reads by reflection in apps that minify (consumer-rules.pro)
+    consumerProguardFiles 'consumer-rules.pro'
   }
 }
