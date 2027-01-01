@@ -1,4 +1,5 @@
-# One check job per PR on IonRift, our own runners. This repo is (or will be) public, so: pull_request only (never
+# One check job per PR on a GitHub-hosted runner: free for a public repo, and IonRift, our own runners, doesn't take
+# public repos (the owner's exception, 2026-12-31). Public, so: pull_request only (never
 # pull_request_target), a read-only token, no secrets, and outside contributors' runs wait for a maintainer's approval
 # (repository setting). Publishing is release.yml, on GitHub-hosted runners. Third-party actions pinned by commit SHA.
 name: ci
@@ -14,7 +15,7 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ${{ vars.IONRIFT_OFF == 'true' && 'blacksmith-2vcpu-ubuntu-2404' || 'ionrift-2vcpu-ubuntu-2404' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
